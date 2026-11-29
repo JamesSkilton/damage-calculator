@@ -125,6 +125,7 @@ export function chooseAiSwitchIn(
         const rolls = best?.b.details?.allDamageRolls ?? [];
         return {
           id: candidate.id,
+          species: candidate.combatant.species,
           hp: candidateHp,
           faster:
             calculateBattleSpeed({
