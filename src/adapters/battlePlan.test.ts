@@ -9,6 +9,80 @@ import { createTeamDraft } from '../components/combatant/shared/combatantDraft';
 import { calculateBattleSpeed } from 'calc-runtime';
 
 describe('battle plan adapter', () => {
+  it('applies guaranteed stat drops from damaging moves', () => {
+    const team = createTeamDraft(9);
+    const field = createBattleFieldDraft(9);
+    const [lowSweep, nextMove] = buildBattlePlanResults({
+      generation: 9,
+      ...team,
+      field,
+      actions: [
+        {
+          id: 'low-sweep',
+          actor: 'attacker',
+          type: 'move',
+          move: {
+            name: 'Low Sweep',
+            isCrit: false,
+            hits: 1,
+            isStellarFirstUse: false,
+            timesUsed: 1,
+          },
+        },
+        {
+          id: 'next-move',
+          actor: 'attacker',
+          type: 'move',
+          move: {
+            name: 'Tackle',
+            isCrit: false,
+            hits: 1,
+            isStellarFirstUse: false,
+            timesUsed: 1,
+          },
+        },
+      ],
+    });
+
+    expect(lowSweep.boosts['initial-defender'].spe).toBe(-1);
+    expect(lowSweep.itemEvents).toContain('Defender: SPE fell 1 stage');
+    expect(nextMove.boosts['initial-defender'].spe).toBe(-1);
+  });
+
+  it('respects stat-drop immunity and Simple for damaging moves', () => {
+    const team = createTeamDraft(9);
+    const field = createBattleFieldDraft(9);
+    const lowSweep = {
+      id: 'low-sweep',
+      actor: 'attacker' as const,
+      type: 'move' as const,
+      move: {
+        name: 'Low Sweep',
+        isCrit: false,
+        hits: 1,
+        isStellarFirstUse: false,
+        timesUsed: 1,
+      },
+    };
+    const [immune] = buildBattlePlanResults({
+      generation: 9,
+      ...team,
+      defender: { ...team.defender, ability: 'Clear Body' },
+      field,
+      actions: [lowSweep],
+    });
+    const [simple] = buildBattlePlanResults({
+      generation: 9,
+      ...team,
+      defender: { ...team.defender, ability: 'Simple' },
+      field,
+      actions: [lowSweep],
+    });
+
+    expect(immune.boosts['initial-defender'].spe).toBe(0);
+    expect(simple.boosts['initial-defender'].spe).toBe(-2);
+  });
+
   it.each(['attacker', 'defender'] as const)(
     'tracks initial Intimidate once when the %s has it',
     (source) => {

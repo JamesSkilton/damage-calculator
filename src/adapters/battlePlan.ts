@@ -29,6 +29,31 @@ const partialTrappingMoves = new Set([
   'Snap Trap', 'Thunder Cage', 'Whirlpool', 'Wrap',
 ]);
 
+const guaranteedMoveStatDrops: Readonly<Record<
+  string,
+  { generation: number; stat: keyof BattleStatBoosts }
+>> = {
+  'Icy Wind': { generation: 2, stat: 'spe' },
+  'Rock Tomb': { generation: 3, stat: 'spe' },
+  'Mud Shot': { generation: 3, stat: 'spe' },
+  'Low Sweep': { generation: 5, stat: 'spe' },
+  Bulldoze: { generation: 5, stat: 'spe' },
+  Electroweb: { generation: 5, stat: 'spe' },
+  Snarl: { generation: 5, stat: 'spa' },
+  'Mystical Fire': { generation: 6, stat: 'spa' },
+  Lunge: { generation: 7, stat: 'atk' },
+  'Trop Kick': { generation: 7, stat: 'atk' },
+  'Fire Lash': { generation: 7, stat: 'def' },
+  'Thunderous Kick': { generation: 8, stat: 'def' },
+  'Breaking Swipe': { generation: 8, stat: 'atk' },
+  'Grav Apple': { generation: 8, stat: 'def' },
+  'Apple Acid': { generation: 8, stat: 'spd' },
+  'Spirit Break': { generation: 8, stat: 'spa' },
+  'Skitter Smack': { generation: 8, stat: 'spa' },
+  'Chilling Water': { generation: 9, stat: 'atk' },
+  Pounce: { generation: 9, stat: 'spe' },
+};
+
 export function replaceActivePokemonInPlanSegment(
   actions: readonly BattlePlanAction[],
   actor: BattlePlanActor,
@@ -270,6 +295,74 @@ export function buildBattlePlanResults({
     const next = { ...getBoosts(entry) };
     next[stat] = Math.max(-6, Math.min(6, (next[stat] ?? 0) + stages));
     boostsById.set(entry.id, next);
+  };
+  const applyMoveStatDrop = (
+    source: BattlePlanRosterEntry,
+    target: BattlePlanRosterEntry,
+    stat: keyof BattleStatBoosts,
+  ) => {
+    const targetAbility = effectiveAbility(target);
+    const sourceAbility = effectiveAbility(source);
+    const moldBreaker =
+      generation >= 4 &&
+      ['Mold Breaker', 'Teravolt', 'Turboblaze'].includes(sourceAbility ?? '');
+    const targetItem = heldItem(target);
+    const targetItemActive =
+      targetAbility !== 'Klutz' && !currentField.isMagicRoom;
+    if (
+      (generation >= 3 &&
+        targetAbility === 'Shield Dust' &&
+        !moldBreaker) ||
+      (generation >= 9 &&
+        targetItemActive &&
+        targetItem === 'Covert Cloak') ||
+      (!moldBreaker &&
+        (['Clear Body', 'White Smoke', 'Full Metal Body'].includes(
+          targetAbility ?? '',
+        ) ||
+          (generation >= 6 &&
+            targetAbility === 'Flower Veil' &&
+            target.combatant.types.includes('Grass')))) ||
+      (generation >= 9 &&
+        targetItemActive &&
+        targetItem === 'Clear Amulet')
+    ) {
+      return;
+    }
+
+    const actualStages =
+      targetAbility === 'Contrary'
+        ? 1
+        : targetAbility === 'Simple'
+          ? -2
+          : -1;
+    const previous = getBoosts(target)[stat] ?? 0;
+    boostStat(target, stat, actualStages);
+    const change = (getBoosts(target)[stat] ?? 0) - previous;
+    if (change !== 0) {
+      stepEvents.push(
+        `${target.label}: ${stat.toUpperCase()} ${change < 0 ? 'fell' : 'rose'} ${Math.abs(change)} stage${Math.abs(change) === 1 ? '' : 's'}`,
+      );
+    }
+    if (change >= 0) return;
+
+    if (targetAbility === 'Defiant') {
+      boostStat(target, 'atk', 2);
+      stepEvents.push(`${target.label}: ATK rose 2 stages from Defiant`);
+    }
+    if (targetAbility === 'Competitive') {
+      boostStat(target, 'spa', 2);
+      stepEvents.push(`${target.label}: SpA rose 2 stages from Competitive`);
+    }
+    if (targetItemActive && targetItem === 'White Herb') {
+      const restored = { ...getBoosts(target) };
+      for (const boostedStat of Object.keys(restored) as (keyof BattleStatBoosts)[]) {
+        if ((restored[boostedStat] ?? 0) < 0) restored[boostedStat] = 0;
+      }
+      boostsById.set(target.id, restored);
+      markConsumed(target, true);
+      stepEvents.push(`${target.label}: White Herb restored lowered stats`);
+    }
   };
   const effectiveAbility = (entry: BattlePlanRosterEntry) =>
     entry.combatant.ability ||
@@ -1226,6 +1319,17 @@ export function buildBattlePlanResults({
     updateUnconsumedHp(targetEntry, (hp) =>
       createHpRange(hp.min - damage.max, hp.max - damage.min),
     );
+    const statDrop = guaranteedMoveStatDrops[action.move.name];
+    if (
+      statDrop &&
+      generation >= statDrop.generation &&
+      damage.max > 0 &&
+      nextTargetHp.min > 0 &&
+      !action.move.useZ &&
+      !action.move.useMax
+    ) {
+      applyMoveStatDrop(activeEntry, targetEntry, statDrop.stat);
+    }
     if (
       generation !== 1 && partialTrappingMoves.has(action.move.name) &&
       !action.move.useZ && !action.move.useMax && damage.max > 0 &&
