@@ -79,6 +79,20 @@ describe('http repository', () => {
     expect(fetchMock.mock.calls[0][0]).toBe('https://x.test/api/preset-libraries/abc');
   });
 
+  it('round trips move powers and sends the current revision', async () => {
+    const movePowers = [{ generation: 9 as const, move: 'Mega Drain', basePower: 60 }];
+    const fetchMock = respond(200, { library: library(2), presets: [], movePowers });
+    const repo = createHttpPresetLibraryRepository('https://x.test', fetchMock);
+    expect((await repo.open('abc')).movePowers).toEqual(movePowers);
+    expect((await repo.saveMovePowers('owner', movePowers, 1)).movePowers).toEqual(movePowers);
+    expect(fetchMock.mock.calls[1][0]).toBe('https://x.test/api/preset-libraries/owner/move-powers');
+    expect(JSON.parse(fetchMock.mock.calls[1][1]?.body as string)).toEqual({ revision: 1, movePowers });
+    const bad = createHttpPresetLibraryRepository('https://x.test', respond(200, {
+      library: library(2), presets: [], movePowers: [{ generation: 9, move: 'Mega Drain', basePower: -1 }],
+    }));
+    await expect(bad.open('abc')).rejects.toMatchObject({ kind: 'invalid-response' });
+  });
+
   it('maps statuses to error kinds', async () => {
     const kind = async (status: number) => {
       try {

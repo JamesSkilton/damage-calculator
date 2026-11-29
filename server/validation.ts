@@ -3,6 +3,7 @@ import { MAX_PRESET_INDEX, parseUpload, type UploadPreset } from '../src/import/
 
 export { MAX_PRESET_INDEX };
 export { validateBaseStatEntries } from '../src/presets/baseStats';
+export { validateMovePowerEntries } from '../src/presets/movePowers';
 
 export const MAX_BATCH_PRESETS = 500;
 export const MAX_LIBRARY_PRESETS = 2000;

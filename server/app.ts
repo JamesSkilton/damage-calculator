@@ -11,6 +11,7 @@ import {
   MAX_PRESET_INDEX,
   validatePreset,
   validateBaseStatEntries,
+  validateMovePowerEntries,
   type StoredPreset,
 } from './validation';
 
@@ -28,6 +29,7 @@ interface LibraryRow {
   updated_at: string;
   preset_count: number;
   base_stats_json: string | null;
+  move_powers_json: string | null;
 }
 
 interface PresetRow {
@@ -57,7 +59,7 @@ const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const iso = (column: string) => `CONVERT(VARCHAR(23), ${column}, 126) + 'Z'`;
 
 const LIBRARY_SELECT = `
-  SELECT l.id, l.name, l.revision, l.base_stats_json,
+  SELECT l.id, l.name, l.revision, l.base_stats_json, l.move_powers_json,
          ${iso('l.created_at')} AS created_at,
          ${iso('l.updated_at')} AS updated_at,
          (SELECT COUNT(*) FROM user_presets p WHERE p.library_id = l.id) AS preset_count
@@ -190,6 +192,7 @@ export function createApp(db: Db, options: AppOptions = {}) {
         library: toLibrary(found.row),
         presets: rows.map(toPreset),
         baseStats: toBaseStats(found.row),
+        movePowers: found.row.move_powers_json ? JSON.parse(found.row.move_powers_json) : [],
       });
     }),
   );
@@ -457,6 +460,26 @@ export function createApp(db: Db, options: AppOptions = {}) {
         return { library: toLibrary(await getLibrary(tx, library.id)), baseStats: entries };
       });
 
+      res.json(result);
+    }),
+  );
+
+  router.put(
+    '/:ownerCode/move-powers',
+    asyncHandler(async (req, res) => {
+      const library = await ownerLibrary(req.params.ownerCode as string);
+      const revision = readRevision(req.body?.revision);
+      const { entries, messages } = validateMovePowerEntries(req.body?.movePowers);
+      if (messages.length > 0) throw new HttpError(422, messages.join(' '));
+      const result = await withTransaction(db, async (tx) => {
+        await lockAndCheck(tx, library.id, revision);
+        await query(tx, 'UPDATE preset_libraries SET move_powers_json = @json WHERE id = @id', {
+          id: library.id,
+          json: JSON.stringify(entries),
+        });
+        await bump(tx, library.id);
+        return { library: toLibrary(await getLibrary(tx, library.id)), movePowers: entries };
+      });
       res.json(result);
     }),
   );

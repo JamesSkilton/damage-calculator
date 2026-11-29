@@ -3,6 +3,7 @@ import type { BattleGeneration } from 'domain/index';
 import { presetLibraries, type PresetLibraryId } from '../../import/legacySets/legacyPresetCatalog';
 import PresetSummaryTable from './PresetSummaryTable';
 import { builtInHasTrainers, groupBuiltInPresets, summarizeBuiltInLibrary } from './builtInLibraries';
+import { RUN_AND_BUN_MOVE_POWERS } from '../../presets/movePowers';
 
 type BuiltInLibraryDetailProps = {
   libraryId: PresetLibraryId;
@@ -59,6 +60,17 @@ export default function BuiltInLibraryDetail({
           {stats.generations.join(', ')}
         </div>
       </div>
+
+      {libraryId === 'run-and-bun' && generation === 9 && (
+        <details className="border rounded p-3">
+          <summary className="fw-semibold">Move base powers</summary>
+          <ul className="mb-0 mt-2">
+            {RUN_AND_BUN_MOVE_POWERS.map((entry) => (
+              <li key={entry.move}>{entry.move}: {entry.basePower}</li>
+            ))}
+          </ul>
+        </details>
+      )}
 
       {groups.length === 0 ? (
         <div className="card card-body text-center text-body-secondary">

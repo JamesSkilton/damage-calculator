@@ -86,6 +86,10 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX IX_nuzlocke_runs_library ON nuzlocke_runs(library_id);
   `,
+  `
+  IF COL_LENGTH('preset_libraries', 'move_powers_json') IS NULL
+    ALTER TABLE preset_libraries ADD move_powers_json NVARCHAR(MAX) NULL;
+  `,
 ];
 
 export async function query<T = Record<string, unknown>>(

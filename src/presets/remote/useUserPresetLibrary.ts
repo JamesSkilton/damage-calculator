@@ -8,6 +8,7 @@ import {
 } from './types';
 import { activateKnownPresetLibrary, loadPresetLibraryCache, savePresetLibraryCache } from './presetLibraryCache';
 import type { SpeciesBaseStats } from '../baseStats';
+import type { MovePowerOverride } from '../movePowers';
 
 export type LibraryStatus = 'idle' | 'loading' | 'ready' | 'offline' | 'error';
 
@@ -23,6 +24,8 @@ export interface UserPresetLibraryState {
   snapshot?: PresetLibrarySnapshot;
   presets: UserPreset[];
   baseStats: SpeciesBaseStats[];
+  movePowers: MovePowerOverride[];
+  accessCode?: string;
   readCode?: string;
   ownerCode?: string;
   canEdit: boolean;
@@ -37,11 +40,13 @@ export interface UserPresetLibraryState {
   deletePreset: (id: string) => Promise<boolean>;
   reorderPresets: (order: readonly { id: string; index: number }[]) => Promise<boolean>;
   saveBaseStats: (baseStats: readonly SpeciesBaseStats[]) => Promise<boolean>;
+  saveMovePowers: (movePowers: readonly MovePowerOverride[]) => Promise<boolean>;
   rotateCodes: () => Promise<boolean>;
 }
 
 const EMPTY: UserPreset[] = [];
 const EMPTY_BASE_STATS: SpeciesBaseStats[] = [];
+const EMPTY_MOVE_POWERS: MovePowerOverride[] = [];
 
 function newIdempotencyKey(): string {
   return typeof crypto !== 'undefined' && 'randomUUID' in crypto
@@ -78,11 +83,14 @@ export function useUserPresetLibrary(
       ) {
         return;
       }
-      // Preset mutations don't resend base stats, so carry them over for the same library.
-      const next =
-        incoming.baseStats === undefined && current?.library.id === incoming.library.id
-          ? { ...incoming, baseStats: current.baseStats }
-          : incoming;
+      // Preset mutations don't resend library overrides.
+      const next = current?.library.id === incoming.library.id
+        ? {
+            ...incoming,
+            baseStats: incoming.baseStats ?? current.baseStats,
+            movePowers: incoming.movePowers ?? current.movePowers,
+          }
+        : incoming;
       snapshotRef.current = next;
       setSnapshot(next);
       setAccessCode(codes.access);
@@ -170,6 +178,8 @@ export function useUserPresetLibrary(
     snapshot,
     presets: snapshot?.presets ?? EMPTY,
     baseStats: snapshot?.baseStats ?? EMPTY_BASE_STATS,
+    movePowers: snapshot?.movePowers ?? EMPTY_MOVE_POWERS,
+    accessCode,
     readCode,
     ownerCode,
     canEdit: Boolean(ownerCode),
@@ -284,6 +294,20 @@ export function useUserPresetLibrary(
       if (!result) return false;
       apply(
         { library: result.library, presets: ctx.snap.presets, baseStats: result.baseStats },
+        { access: accessCode ?? ctx.owner, owner: ctx.owner },
+      );
+      return true;
+    },
+
+    saveMovePowers: async (movePowers) => {
+      const ctx = requireOwner();
+      if (!ctx || !repository) return false;
+      const result = await guarded(() =>
+        repository.saveMovePowers(ctx.owner, movePowers, ctx.snap.library.revision),
+      );
+      if (!result) return false;
+      apply(
+        { library: result.library, presets: ctx.snap.presets, movePowers: result.movePowers },
         { access: accessCode ?? ctx.owner, owner: ctx.owner },
       );
       return true;

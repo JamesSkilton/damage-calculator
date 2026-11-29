@@ -58,6 +58,11 @@ import Party from '../party/Party';
 import DefenderPresetRoster from './DefenderPresetRoster';
 import { loadOneVsOneProgress, saveOneVsOneProgress } from './oneVsOneProgress';
 import { buildBattleCalcBreakdowns } from 'adapters/battleCalc';
+import {
+  movePowerMap,
+  RUN_AND_BUN_MOVE_POWERS,
+} from '../../presets/movePowers';
+import { loadKnownPresetLibraryCaches } from '../../presets/remote/presetLibraryCache';
 import { replaceActivePokemonInPlanSegment } from 'adapters/battlePlan';
 import { evaluateBoxMatchup, type BoxMatchup } from 'adapters/boxMatchup';
 import {
@@ -81,7 +86,9 @@ export default function OneVsOneMode() {
   const progressKey = `${isUserLibrarySelected ? `user:${selectedUserLibraryCode ?? ''}` : `builtin:${presetLibraryId}`}:${generation}`;
   const initialProgress = loadOneVsOneProgress(progressKey);
   const [rawDraft, setDraft] = useState(() => createTeamDraft(generation));
-  const [field, setField] = useState(() => createBattleFieldDraft(generation));
+  const [rawField, setField] = useState(() =>
+    createBattleFieldDraft(generation),
+  );
   const [attackerMoves, setAttackerMoves] = useState(() =>
     createCombatantMovesState(),
   );
@@ -127,6 +134,41 @@ export default function OneVsOneMode() {
     [],
   );
   const userLibrary = useUserPresetLibrary(presetRepository);
+  const selectedMovePowers = useMemo(() => {
+    if (!isUserLibrarySelected) return undefined;
+    if (
+      userLibrary.accessCode === selectedUserLibraryCode &&
+      userLibrary.snapshot
+    ) {
+      return userLibrary.movePowers;
+    }
+    const cached = loadKnownPresetLibraryCaches().find(
+      (entry) => entry.accessCode === selectedUserLibraryCode,
+    );
+    return cached ? (cached.snapshot.movePowers ?? []) : undefined;
+  }, [
+    isUserLibrarySelected,
+    selectedUserLibraryCode,
+    userLibrary.accessCode,
+    userLibrary.snapshot,
+    userLibrary.movePowers,
+  ]);
+  const moveBasePowers = useMemo(
+    () =>
+      movePowerMap(
+        isUserLibrarySelected
+          ? (selectedMovePowers ?? [])
+          : presetLibraryId === 'run-and-bun'
+            ? RUN_AND_BUN_MOVE_POWERS
+            : [],
+        generation,
+      ),
+    [generation, isUserLibrarySelected, presetLibraryId, selectedMovePowers],
+  );
+  const field = useMemo(
+    () => ({ ...rawField, moveBasePowers }),
+    [rawField, moveBasePowers],
+  );
   const { openLibrary } = userLibrary;
   const libraryBaseStats = isUserLibrarySelected
     ? userLibrary.baseStats
@@ -175,8 +217,8 @@ export default function OneVsOneMode() {
   }, [generation]);
 
   const availableMoves = useMemo(
-    () => buildMoveCatalog(generation),
-    [generation],
+    () => buildMoveCatalog(generation, moveBasePowers),
+    [generation, moveBasePowers],
   );
 
   const availableSpecies = useMemo(
@@ -739,6 +781,17 @@ export default function OneVsOneMode() {
     void navigator.clipboard?.writeText(text);
   };
 
+  if (isUserLibrarySelected && selectedMovePowers === undefined) {
+    return (
+      <p role="status">
+        {userLibrary.status === 'loading'
+          ? 'Loading the selected library’s move settings…'
+          : (userLibrary.error ??
+            'Unable to load the selected library’s move settings.')}
+      </p>
+    );
+  }
+
   return (
     <section className="one-vs-one-screen">
       {isPlannerOpen ? (
@@ -993,7 +1046,7 @@ export default function OneVsOneMode() {
         />
 
         <div className="d-flex gap-3 flex-column">
-          <BattleFieldControls field={field} onChange={setField} />
+          <BattleFieldControls field={rawField} onChange={setField} />
           <PokemonSetTools
             importText={importText}
             onImportTextChange={setImportText}
