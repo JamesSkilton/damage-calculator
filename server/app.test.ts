@@ -214,6 +214,7 @@ describe.skipIf(!master)('preset library API', () => {
       const created = await nuzlocke('POST', `/${ownerCode}/runs`, { title: 'Run 1', gameId: game.body.game.id });
       expect(created.status).toBe(201);
       const run = created.body.run;
+      expect(run.inventory).toEqual([]);
       expect(run.encounters.map((entry: { route: string }) => entry.route)).toEqual(['Route 101', 'Route 102']);
       expect(run.encounters[0].options).toEqual(['Zigzagoon']);
 
@@ -236,6 +237,25 @@ describe.skipIf(!master)('preset library API', () => {
       expect((await nuzlocke('DELETE', `/${ownerCode}/games/${game.body.game.id}`)).status).toBe(204);
       expect((await nuzlocke('GET', `/${ownerCode}/runs/${run.id}`)).body.run.gameName).toBe('Emerald');
       expect((await nuzlocke('DELETE', `/${ownerCode}/runs/${run.id}`)).status).toBe(204);
+    });
+
+    it('saves inventory independently and supports older runs', async () => {
+      const { ownerCode } = await createLibrary();
+      const created = await nuzlocke('POST', `/${ownerCode}/runs`, { title: 'Run', gameName: 'Red', generation: 1 });
+      const run = created.body.run;
+      await query(db, "UPDATE nuzlocke_runs SET data_json = JSON_MODIFY(data_json, '$.inventory', NULL) WHERE id = @id", { id: run.id });
+      expect((await nuzlocke('GET', `/${ownerCode}/runs/${run.id}`)).body.run.inventory).toEqual([]);
+      expect((await nuzlocke('PATCH', `/${ownerCode}/runs/${run.id}`, {
+        revision: 1, inventory: [{ name: 'Potion', quantity: 0 }],
+      })).status).toBe(422);
+      const saved = await nuzlocke('PATCH', `/${ownerCode}/runs/${run.id}`, {
+        revision: 1, inventory: [{ name: 'Potion', quantity: 3 }],
+      });
+      expect(saved.body.run.inventory).toEqual([{ name: 'Potion', quantity: 3 }]);
+      await nuzlocke('PATCH', `/${ownerCode}/runs/${run.id}`, { revision: 2, title: 'Renamed' });
+      expect((await nuzlocke('GET', `/${ownerCode}/runs/${run.id}`)).body.run.inventory)
+        .toEqual([{ name: 'Potion', quantity: 3 }]);
+      expect((await nuzlocke('PATCH', `/${ownerCode}/runs/${run.id}`, { revision: 3, inventory: [] })).body.run.inventory).toEqual([]);
     });
 
     it('rejects invalid encounters', async () => {

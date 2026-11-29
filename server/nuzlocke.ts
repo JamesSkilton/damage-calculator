@@ -15,6 +15,7 @@ import {
   validateAiProfile,
   validateEncounters,
   validateGeneration,
+  validateInventory,
   validatePartyIds,
   validateRoutes,
   validateTitle,
@@ -25,6 +26,7 @@ import {
   type NuzlockeRunSummary,
   type RunBoxSet,
   type RunEncounter,
+  type RunInventoryItem,
 } from '../src/nuzlocke/types';
 
 class HttpError extends Error {
@@ -59,6 +61,7 @@ interface RunData {
   encounters: RunEncounter[];
   box: RunBoxSet[];
   partyIds: string[];
+  inventory?: RunInventoryItem[];
   aiProfile?: AiProfile;
 }
 
@@ -98,6 +101,7 @@ const toRun = (row: RunRow): NuzlockeRun => {
     encounters: data.encounters,
     box: data.box,
     partyIds: data.partyIds,
+    inventory: data.inventory ?? [],
     aiProfile: data.aiProfile,
     revision: row.revision,
     createdAt: row.created_at,
@@ -340,6 +344,7 @@ export function createNuzlockeRouter(db: Db) {
         encounters: game ? encountersForGame(game) : [],
         box: [],
         partyIds: [],
+        inventory: [],
       };
       await query(
         db,
@@ -415,6 +420,12 @@ export function createNuzlockeRouter(db: Db) {
           ? undefined
           : validatePartyIds(body.partyIds);
       if (party && !party.partyIds) return problems(party.messages);
+      const inventory =
+        body.inventory === undefined
+          ? undefined
+          : validateInventory(body.inventory);
+      if (inventory && !inventory.inventory)
+        return problems(inventory.messages);
       const ai =
         body.aiProfile === undefined
           ? undefined
@@ -437,6 +448,7 @@ export function createNuzlockeRouter(db: Db) {
           encounters: encounters?.encounters ?? data.encounters,
           box: box?.box ?? data.box,
           partyIds: party?.partyIds ?? data.partyIds,
+          inventory: inventory?.inventory ?? data.inventory ?? [],
           aiProfile:
             ai === undefined ? data.aiProfile : (ai.aiProfile ?? undefined),
         };
