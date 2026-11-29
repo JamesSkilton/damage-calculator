@@ -1,5 +1,6 @@
 import type { ImportedPokemonSet } from '../../import/pokemonSet';
 import type { SpeciesBaseStats } from '../baseStats';
+import type { MovePowerOverride } from '../movePowers';
 
 export interface PresetLibrary {
   id: string;
@@ -24,6 +25,7 @@ export interface PresetLibrarySnapshot {
   presets: UserPreset[];
   /** Per-library species base stat overrides; absent on caches written before this existed. */
   baseStats?: SpeciesBaseStats[];
+  movePowers?: MovePowerOverride[];
   role?: 'owner' | 'reader';
 }
 
@@ -75,6 +77,11 @@ export interface PresetLibraryRepository {
     baseStats: readonly SpeciesBaseStats[],
     revision: number,
   ): Promise<{ library: PresetLibrary; baseStats: SpeciesBaseStats[] }>;
+  saveMovePowers(
+    ownerCode: string,
+    movePowers: readonly MovePowerOverride[],
+    revision: number,
+  ): Promise<{ library: PresetLibrary; movePowers: MovePowerOverride[] }>;
   rotateCodes(ownerCode: string): Promise<RotatedCodes>;
 }
 

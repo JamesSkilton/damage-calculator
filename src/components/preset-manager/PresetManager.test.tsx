@@ -84,6 +84,7 @@ describe('preset manager views', () => {
         localSets={[]}
         legacyPresets={[]}
         availableSpecies={[]}
+        availableMoves={[]}
         onMigrated={vi.fn()}
         onBack={vi.fn()}
         onAddTrainer={vi.fn()}

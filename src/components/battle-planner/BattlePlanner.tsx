@@ -852,20 +852,34 @@ export default function BattlePlanner({
 
   const getAiInput = (index: number): RunAndBunPredictionInput | undefined => {
     if (aiProfile !== 'run-and-bun') return undefined;
-    const aiEntry = getActiveRosterEntry('defender', index);
-    const playerEntry = getActiveRosterEntry('attacker', index);
-    const previous = results[index - 1];
-    const ai = withStatus(aiEntry, defender, index);
-    const player = withStatus(playerEntry, effectiveAttacker, index);
+    // The AI chooses its move before the player's switch resolves.
+    let decisionIndex = index;
+    for (let step = index - 1; step >= 0; step--) {
+      const action = actions[step];
+      if (
+        action.type === 'end-turn' ||
+        (action.actor === 'defender' && action.type !== 'state')
+      ) {
+        break;
+      }
+      if (action.actor === 'attacker' && action.type === 'switch') {
+        decisionIndex = step;
+      }
+    }
+    const aiEntry = getActiveRosterEntry('defender', decisionIndex);
+    const playerEntry = getActiveRosterEntry('attacker', decisionIndex);
+    const previous = results[decisionIndex - 1];
+    const ai = withStatus(aiEntry, defender, decisionIndex);
+    const player = withStatus(playerEntry, effectiveAttacker, decisionIndex);
     const lastDefenderAction = actions
-      .slice(0, index)
+      .slice(0, decisionIndex)
       .reverse()
       .find((item) => item.actor === 'defender');
     return {
       generation,
       ai,
       player,
-      field: fieldBefore(index),
+      field: fieldBefore(decisionIndex),
       aiHp: previous?.defenderHp.max ?? ai.currentHp,
       playerHp: previous?.attackerHp.max ?? player.currentHp,
       aiMoves: (aiEntry?.moves ?? defenderMoves).map((move) => move.name),

@@ -61,6 +61,7 @@ function createMove(
   generation: ReturnType<typeof getGeneration>,
   attacker: BattleCombatant,
   move: BattleMove,
+  moveBasePowers?: Readonly<Record<string, number>>,
 ) {
   if (!generation.moves.get(toID(move.name))) {
     throw new CalcRuntimeError('UNKNOWN_MOVE', `Unknown move: ${move.name}`);
@@ -77,6 +78,10 @@ function createMove(
     hits: move.hits,
     timesUsed: move.timesUsed,
     timesUsedWithMetronome: move.timesUsedWithMetronome,
+    overrides:
+      moveBasePowers?.[toID(move.name)] === undefined
+        ? undefined
+        : { basePower: moveBasePowers[toID(move.name)] },
   });
 }
 
@@ -111,7 +116,12 @@ export function calculateBattleRuntime({
   const generation = getGeneration(generationNumber);
   const attacker = createPokemon(generation, attackerInput);
   const defender = createPokemon(generation, defenderInput);
-  const move = createMove(generation, attackerInput, moveInput);
+  const move = createMove(
+    generation,
+    attackerInput,
+    moveInput,
+    fieldInput.moveBasePowers,
+  );
   const field = createField(fieldInput);
 
   return calculateCore(
@@ -157,8 +167,14 @@ export function isBattleGrounded({
   field: BattleField;
 }): boolean {
   const generation = getGeneration(generationNumber);
-  const item = field.isMagicRoom || combatant.ability === 'Klutz' ? undefined : combatant.item;
-  return isGrounded(createPokemon(generation, { ...combatant, item }), createField(field));
+  const item =
+    field.isMagicRoom || combatant.ability === 'Klutz'
+      ? undefined
+      : combatant.item;
+  return isGrounded(
+    createPokemon(generation, { ...combatant, item }),
+    createField(field),
+  );
 }
 
 export interface EndOfTurnResidual {

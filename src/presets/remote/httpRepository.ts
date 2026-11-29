@@ -10,6 +10,7 @@ import {
   type UserPreset,
 } from './types';
 import { validateBaseStatEntries, type SpeciesBaseStats } from '../baseStats';
+import { validateMovePowerEntries, type MovePowerOverride } from '../movePowers';
 
 type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
@@ -56,6 +57,15 @@ function normalizeBaseStats(value: unknown): SpeciesBaseStats[] {
   const { entries, messages } = validateBaseStatEntries(value);
   if (messages.length > 0) {
     throw new PresetLibraryError('invalid-response', 'Unexpected base stats response.');
+  }
+  return entries;
+}
+
+function normalizeMovePowers(value: unknown): MovePowerOverride[] {
+  if (value === undefined) return [];
+  const { entries, messages } = validateMovePowerEntries(value);
+  if (messages.length > 0) {
+    throw new PresetLibraryError('invalid-response', 'Unexpected move powers response.');
   }
   return entries;
 }
@@ -111,6 +121,7 @@ export function createHttpPresetLibraryRepository(
         library: assertLibrary(body.library),
         presets: normalizePresets(body.presets),
         baseStats: normalizeBaseStats(body.baseStats),
+        movePowers: normalizeMovePowers(body.movePowers),
         role: body.role === 'owner' || body.role === 'reader' ? body.role : undefined,
       };
     },
@@ -163,6 +174,14 @@ export function createHttpPresetLibraryRepository(
         body: JSON.stringify({ revision, baseStats }),
       });
       return { library: assertLibrary(body.library), baseStats: normalizeBaseStats(body.baseStats) };
+    },
+
+    async saveMovePowers(ownerCode, movePowers, revision) {
+      const body = await request(`/${code(ownerCode)}/move-powers`, {
+        method: 'PUT',
+        body: JSON.stringify({ revision, movePowers }),
+      });
+      return { library: assertLibrary(body.library), movePowers: normalizeMovePowers(body.movePowers) };
     },
 
     async rotateCodes(ownerCode): Promise<RotatedCodes> {

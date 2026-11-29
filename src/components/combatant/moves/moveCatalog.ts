@@ -9,7 +9,10 @@ const NO_MOVE_NAME = '(No Move)';
  * Build the full MoveOption catalog for a generation from the typed core
  * move data, excluding the legacy '(No Move)' placeholder entry.
  */
-export function buildMoveCatalog(generation: BattleGeneration): MoveOption[] {
+export function buildMoveCatalog(
+  generation: BattleGeneration,
+  moveBasePowers?: Readonly<Record<string, number>>,
+): MoveOption[] {
   const moves: MoveOption[] = [];
 
   for (const move of Generations.get(generation).moves) {
@@ -24,7 +27,7 @@ export function buildMoveCatalog(generation: BattleGeneration): MoveOption[] {
     moves.push({
       name: move.name,
       type: move.type,
-      basePower: move.basePower,
+      basePower: moveBasePowers?.[move.id] ?? move.basePower,
       category: move.category ?? 'Status',
       isMultiHit: move.multihit !== undefined,
       defaultHits:

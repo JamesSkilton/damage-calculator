@@ -16,6 +16,7 @@ import { createBattleFieldDraft } from '../combatant/shared/battleFieldDraft';
 import { createTeamDraft } from '../combatant/shared/combatantDraft';
 import { createMoveDraft } from '../combatant/moves/moveDraft';
 import { createMoveOption } from '../combatant/moves/moveOptions';
+import { buildBattlePlanResults } from '../../adapters/battlePlan';
 import type { BattlePlanAction } from 'domain/index';
 import BattlePlanner from './BattlePlanner';
 
@@ -245,6 +246,181 @@ describe('battle planner AI graph', () => {
     expect(
       screen.getByText(/Run & Bun AI suggests Body Slam/),
     ).not.toHaveTextContent('Pre-selected.');
+  });
+
+  it('predicts against the outgoing Pokémon on a switch, then the active Pokémon on the next turn', async () => {
+    const team = createTeamDraft(9);
+    const outgoing = { ...team.attacker, ability: 'No Guard' };
+    const incoming = { ...team.attacker, ability: 'Inner Focus' };
+    const fakeOut = createMoveDraft('Fake Out');
+    const bodySlam = createMoveDraft('Body Slam');
+    const tackle = createMoveDraft('Tackle');
+
+    function Harness() {
+      const [actions, setActions] = useState<BattlePlanAction[]>([
+        {
+          id: 'switch',
+          actor: 'attacker',
+          type: 'switch',
+          targetPokemonId: 'incoming',
+        },
+        {
+          id: 'ai',
+          actor: 'defender',
+          type: 'move',
+          move: { ...bodySlam, aiSuggested: true },
+        },
+        { id: 'end', actor: 'attacker', type: 'end-turn' },
+        {
+          id: 'next-ai',
+          actor: 'defender',
+          type: 'move',
+          move: { ...bodySlam, aiSuggested: true },
+        },
+      ]);
+      return (
+        <BattlePlanner
+          generation={9}
+          attacker={outgoing}
+          defender={team.defender}
+          field={createBattleFieldDraft(9)}
+          attackerRoster={[
+            {
+              id: 'outgoing',
+              label: 'Outgoing',
+              source: 'current',
+              combatant: outgoing,
+              moves: [tackle],
+            },
+            {
+              id: 'incoming',
+              label: 'Incoming',
+              source: 'party',
+              combatant: incoming,
+              moves: [tackle],
+            },
+          ]}
+          defenderRoster={[
+            {
+              id: 'defender',
+              label: 'Defender',
+              source: 'current',
+              combatant: team.defender,
+              moves: [fakeOut, bodySlam],
+            },
+          ]}
+          attackerRosterId="outgoing"
+          defenderRosterId="defender"
+          availableMoves={[
+            createMoveOption('Fake Out', 'Normal', 40, 'Physical'),
+            createMoveOption('Body Slam', 'Normal', 85, 'Physical'),
+          ]}
+          attackerMoves={[tackle]}
+          defenderMoves={[fakeOut, bodySlam]}
+          actions={actions}
+          onActionsChange={setActions}
+          onBack={() => {}}
+        />
+      );
+    }
+
+    render(<Harness />);
+    await waitFor(() => {
+      expect(
+        screen.getByText(/Run & Bun AI suggests Fake Out/),
+      ).toHaveTextContent('Pre-selected.');
+    });
+    expect(
+      screen.getByText(/Run & Bun AI suggests Body Slam/),
+    ).toHaveTextContent('Pre-selected.');
+  });
+
+  it('uses the incoming Pokémon for damage previews while predicting against the outgoing Pokémon', () => {
+    const team = createTeamDraft(9);
+    const outgoing = { ...team.attacker, ability: 'No Guard' };
+    const incoming = {
+      ...team.attacker,
+      name: 'Gengar',
+      species: 'Gengar',
+      types: ['Ghost', 'Poison'] as const,
+    };
+    const fakeOut = createMoveDraft('Fake Out');
+    const bodySlam = createMoveDraft('Body Slam');
+    const tackle = createMoveDraft('Tackle');
+    const attackerRoster = [
+      {
+        id: 'outgoing',
+        label: 'Outgoing',
+        source: 'current',
+        combatant: outgoing,
+        moves: [tackle],
+      },
+      {
+        id: 'incoming',
+        label: 'Gengar',
+        source: 'party',
+        combatant: incoming,
+        moves: [tackle],
+      },
+    ];
+    const defenderRoster = [
+      {
+        id: 'defender',
+        label: 'Defender',
+        source: 'current',
+        combatant: team.defender,
+        moves: [fakeOut, bodySlam],
+      },
+    ];
+    const actions: BattlePlanAction[] = [
+      {
+        id: 'switch',
+        actor: 'attacker',
+        type: 'switch',
+        targetPokemonId: 'incoming',
+      },
+      { id: 'ai', actor: 'defender', type: 'move', move: fakeOut },
+    ];
+    const field = createBattleFieldDraft(9);
+    render(
+      <BattlePlanner
+        generation={9}
+        attacker={outgoing}
+        defender={team.defender}
+        field={field}
+        attackerRoster={attackerRoster}
+        defenderRoster={defenderRoster}
+        attackerRosterId="outgoing"
+        defenderRosterId="defender"
+        availableMoves={[
+          createMoveOption('Fake Out', 'Normal', 40, 'Physical'),
+        ]}
+        attackerMoves={[tackle]}
+        defenderMoves={[fakeOut, bodySlam]}
+        actions={actions}
+        onActionsChange={() => {}}
+        onBack={() => {}}
+      />,
+    );
+    expect(
+      screen.getByText(/Run & Bun AI suggests Fake Out/),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Fake Out/ })).toHaveTextContent(
+      '0-0',
+    );
+    const [switched, hit] = buildBattlePlanResults({
+      generation: 9,
+      attacker: outgoing,
+      defender: team.defender,
+      field,
+      actions,
+      attackerRoster,
+      defenderRoster,
+      attackerRosterId: 'outgoing',
+      defenderRosterId: 'defender',
+    });
+    expect(hit.damage).toEqual({ min: 0, max: 0 });
+    expect(hit.attackerHp).toEqual(switched.attackerHp);
   });
 
   it('shows no move after Fake Out and restores the preselected move when removed', () => {

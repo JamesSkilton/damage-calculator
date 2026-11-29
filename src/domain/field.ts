@@ -35,6 +35,8 @@ export interface BattleSideConditions {
 
 export interface BattleField {
   generation: BattleGeneration;
+  /** Library-specific move powers, keyed by normalized move ID. */
+  moveBasePowers?: Readonly<Record<string, number>>;
   gameType: BattleGameType;
   weather?: BattleWeather;
   terrain?: BattleTerrain;

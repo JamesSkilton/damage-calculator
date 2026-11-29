@@ -5,6 +5,8 @@ import type { PokemonPreset } from '../../import/legacySets/legacyPresetCatalog'
 import type { UserPresetLibraryState } from '../../presets/remote/useUserPresetLibrary';
 import LibraryTools from './LibraryTools';
 import BaseStatsEditor from './BaseStatsEditor';
+import MovePowersEditor from './MovePowersEditor';
+import type { MoveOption } from '../combatant/moves/moveOptions';
 import type { SpeciesOption } from '../combatant/species/speciesOptions';
 import PresetSummaryTable from './PresetSummaryTable';
 import { NO_TRAINER_LABEL, groupPresetsByTrainer, planTrainerMove, summarizeLibrary } from './presetManagerUtils';
@@ -15,6 +17,7 @@ type LibraryDetailProps = {
   localSets: readonly ImportedPokemonSet[];
   legacyPresets: readonly PokemonPreset[];
   availableSpecies: SpeciesOption[];
+  availableMoves: MoveOption[];
   onMigrated: (migratedIds: readonly string[]) => void;
   onBack: () => void;
   onAddTrainer: () => void;
@@ -28,6 +31,7 @@ export default function LibraryDetail({
   localSets,
   legacyPresets,
   availableSpecies,
+  availableMoves,
   onMigrated,
   onBack,
   onAddTrainer,
@@ -245,6 +249,13 @@ export default function LibraryDetail({
             availableSpecies={availableSpecies}
             onMessage={onMessage}
           />
+        </div>
+      </details>
+
+      <details className="border rounded p-3">
+        <summary className="fw-semibold">Move base powers ({(library.movePowers ?? []).filter((entry) => entry.generation === generation).length} override(s) in Gen {generation})</summary>
+        <div className="mt-3">
+          <MovePowersEditor library={library} generation={generation} availableMoves={availableMoves} onMessage={onMessage} />
         </div>
       </details>
 

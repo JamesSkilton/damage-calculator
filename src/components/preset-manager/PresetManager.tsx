@@ -150,6 +150,7 @@ export default function PresetManager({
           localSets={localSets}
           legacyPresets={legacyPresets}
           availableSpecies={availableSpecies}
+          availableMoves={availableMoves}
           onMigrated={onMigrated}
           onBack={() => goTo({ kind: 'catalog' })}
           onAddTrainer={() => openTrainer(undefined)}

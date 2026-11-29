@@ -89,6 +89,20 @@ describe.skipIf(!master)('preset library API', () => {
     expect((await call('GET', '/nope')).status).toBe(404);
   });
 
+  it('persists move powers with owner access and revision checks', async () => {
+    const { ownerCode, readCode } = await createLibrary();
+    const movePowers = [{ generation: 9, move: 'Mega Drain', basePower: 60 }];
+    expect((await call('PUT', `/${readCode}/move-powers`, { revision: 1, movePowers })).status).toBe(403);
+    expect((await call('PUT', `/${ownerCode}/move-powers`, { revision: 1, movePowers: [{ ...movePowers[0], basePower: -1 }] })).status).toBe(422);
+    const saved = await call('PUT', `/${ownerCode}/move-powers`, { revision: 1, movePowers });
+    expect(saved.status).toBe(200);
+    expect(saved.body.library.revision).toBe(2);
+    expect((await call('GET', `/${readCode}`)).body.movePowers).toEqual(movePowers);
+    expect((await call('PUT', `/${ownerCode}/move-powers`, { revision: 1, movePowers: [] })).status).toBe(409);
+    expect((await call('PUT', `/${ownerCode}/move-powers`, { revision: 2, movePowers: [] })).status).toBe(200);
+    expect((await call('GET', `/${readCode}`)).body.movePowers).toEqual([]);
+  });
+
   it('uploads with partial success and reports duplicates and errors per index', async () => {
     const { ownerCode, readCode } = await createLibrary();
     const result = await call('POST', `/${ownerCode}/presets`, {
