@@ -48,6 +48,7 @@ export function unusableDamageMove(
 
 export interface SwitchInCandidate {
   id: string;
+  species?: string;
   hp: number;
   faster: boolean;
   /** Highest damage this candidate can deal to the player's Pokémon. */
@@ -67,25 +68,35 @@ export interface RankedSwitchIn {
 
 /**
  * Orders the AI's remaining Pokémon for a post-KO switch-in, best first.
- * The doc doesn't spell out the post-KO routine, so this follows the usual
- * game logic: a faster mon that KOs, then a mon that survives a hit and KOs,
- * then any mon that survives, then the rest. Ties break on damage traded,
- * then party order.
+ * Candidates with equal switch-in scores retain party order.
  */
 export function rankSwitchIns(
   candidates: readonly SwitchInCandidate[],
   playerHp: number,
 ): RankedSwitchIn[] {
-  const tier = (candidate: SwitchInCandidate): number => {
+  const score = (candidate: SwitchInCandidate): number => {
     const kills = candidate.maxDamageDealt >= playerHp;
     const survives = candidate.maxDamageTaken < candidate.hp;
-    if (kills && candidate.faster) return 0;
-    if (kills && survives) return 1;
-    return survives ? 2 : 3;
+    const damageTradeIsPositive =
+      candidate.maxDamageDealt / Math.max(playerHp, 1) >
+      candidate.maxDamageTaken / Math.max(candidate.hp, 1);
+
+    if (candidate.species === 'Ditto') return 2;
+    if (
+      (candidate.species === 'Wynaut' || candidate.species === 'Wobbuffet') &&
+      candidate.faster &&
+      survives
+    ) {
+      return 2;
+    }
+    if (candidate.faster && kills) return 5;
+    if (!candidate.faster && kills && survives) return 4;
+    if (candidate.faster && damageTradeIsPositive) return 3;
+    if (!candidate.faster && damageTradeIsPositive) return 2;
+    if (candidate.faster) return 1;
+    if (!survives) return -1;
+    return 0;
   };
-  const trade = (candidate: SwitchInCandidate): number =>
-    Math.min(candidate.maxDamageDealt / Math.max(playerHp, 1), 1) -
-    Math.min(candidate.maxDamageTaken / Math.max(candidate.hp, 1), 1);
   const percent = (damage: number) =>
     Math.round((damage / Math.max(playerHp, 1)) * 100);
   const reason = (candidate: SwitchInCandidate): string => {
@@ -113,8 +124,7 @@ export function rankSwitchIns(
     .map((candidate, order) => ({ candidate, order }))
     .sort(
       (left, right) =>
-        tier(left.candidate) - tier(right.candidate) ||
-        trade(right.candidate) - trade(left.candidate) ||
+        score(right.candidate) - score(left.candidate) ||
         left.order - right.order,
     )
     .map(({ candidate }) => ({ id: candidate.id, reason: reason(candidate) }));
