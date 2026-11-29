@@ -1,0 +1,7 @@
+.inventory-form {
+  max-width: 46rem;
+}
+
+.inventory-form .type-options-dropdown {
+  max-height: 15rem;
+}

@@ -5,6 +5,7 @@ import {
   encountersForGame,
   spawnTables,
   validateEncounters,
+  validateInventory,
   validateRoutes,
 } from './types';
 
@@ -51,6 +52,24 @@ describe('route text', () => {
 });
 
 describe('nuzlocke validation', () => {
+  it('validates inventory names and positive whole quantities', () => {
+    expect(
+      validateInventory([{ name: ' Potion ', quantity: 2 }]).inventory,
+    ).toEqual([{ name: 'Potion', quantity: 2 }]);
+    expect(
+      validateInventory([{ name: 'Potion', quantity: 0 }]).inventory,
+    ).toBeUndefined();
+    expect(
+      validateInventory([{ name: 'Potion', quantity: 1.5 }]).inventory,
+    ).toBeUndefined();
+    expect(
+      validateInventory([
+        { name: 'Potion', quantity: 1 },
+        { name: 'potion', quantity: 2 },
+      ]).inventory,
+    ).toBeUndefined();
+    expect(validateInventory([]).inventory).toEqual([]);
+  });
   it('rejects duplicate route names', () => {
     const result = validateRoutes([{ name: 'Route 1' }, { name: 'route 1' }]);
     expect(result.routes).toBeUndefined();

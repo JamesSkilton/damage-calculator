@@ -4,6 +4,7 @@ import type { BattleGeneration } from 'domain/index';
 import type { AppShellContext } from './AppShell';
 import { buildSpeciesCatalog } from './combatant/species/speciesCatalog';
 import RunEncounterTable from './nuzlocke/RunEncounterTable';
+import RunInventory from './nuzlocke/RunInventory';
 import { runtimeConfig } from '../config/runtimeConfig';
 import { loadPresetLibraryCache } from '../presets/remote/presetLibraryCache';
 import { createNuzlockeClient, NuzlockeError } from '../nuzlocke/httpClient';
@@ -22,6 +23,7 @@ import {
   type NuzlockeOverview,
   type NuzlockeRun,
   type RunEncounter,
+  type RunInventoryItem,
 } from '../nuzlocke/types';
 
 function describe(error: unknown): string {
@@ -190,6 +192,20 @@ export default function NuzlockePage() {
       );
       notifyActiveRunChanged();
     });
+  };
+
+  const saveInventory = async (inventory: RunInventoryItem[]) => {
+    if (!run) return false;
+    const saved = await guarded(() =>
+      client.patchRun(ownerCode, run.id, { inventory }),
+    );
+    if (!saved) return false;
+    setRun((current) =>
+      current?.id === saved.id
+        ? { ...current, inventory: saved.inventory, revision: saved.revision }
+        : current,
+    );
+    return true;
   };
 
   const games = overview?.games ?? [];
@@ -367,6 +383,12 @@ export default function NuzlockePage() {
             speciesOptions={speciesOptions}
             disabled={false}
             onChange={saveEncounters}
+          />
+          <RunInventory
+            key={run.id}
+            inventory={run.inventory}
+            disabled={busy}
+            onSave={saveInventory}
           />
         </div>
       )}

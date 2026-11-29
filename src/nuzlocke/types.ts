@@ -20,6 +20,8 @@ export const MAX_ROUTE_ENCOUNTERS = 100;
 export const MAX_ROUTE_AREAS = 30;
 export const MAX_ROUTE_METHODS = 12;
 export const MAX_BOX_SETS = 1000;
+export const MAX_INVENTORY_ITEMS = 1000;
+export const MAX_ITEM_QUANTITY = 999999;
 export const MAX_GAMES = 100;
 export const MAX_RUNS = 100;
 
@@ -85,6 +87,11 @@ export interface RunBoxSet {
   [field: string]: unknown;
 }
 
+export interface RunInventoryItem {
+  name: string;
+  quantity: number;
+}
+
 export interface NuzlockeRun {
   id: string;
   title: string;
@@ -94,6 +101,7 @@ export interface NuzlockeRun {
   encounters: RunEncounter[];
   box: RunBoxSet[];
   partyIds: string[];
+  inventory: RunInventoryItem[];
   // Opponent AI used by the battle planner to pre-fill the defender's moves.
   aiProfile?: AiProfile;
   revision: number;
@@ -125,6 +133,7 @@ export interface RunPatch {
   encounters?: RunEncounter[];
   box?: RunBoxSet[];
   partyIds?: string[];
+  inventory?: RunInventoryItem[];
   // null clears the AI profile.
   aiProfile?: AiProfile | null;
 }
@@ -418,6 +427,43 @@ export function validateBox(value: unknown): {
     }
   }
   return { box: value as RunBoxSet[], messages: [] };
+}
+
+export function validateInventory(value: unknown): {
+  inventory?: RunInventoryItem[];
+  messages: string[];
+} {
+  if (!Array.isArray(value) || value.length > MAX_INVENTORY_ITEMS)
+    return {
+      messages: [
+        `Inventory must be a list of at most ${MAX_INVENTORY_ITEMS} items.`,
+      ],
+    };
+  const inventory: RunInventoryItem[] = [];
+  const names = new Set<string>();
+  for (const entry of value) {
+    if (!isRecord(entry))
+      return { messages: ['Each inventory item must be an object.'] };
+    const name = cleanText(entry.name, MAX_TITLE_LENGTH);
+    if (!name || names.has(name.toLowerCase()))
+      return {
+        messages: ['Inventory item names must be non-empty and unique.'],
+      };
+    if (
+      typeof entry.quantity !== 'number' ||
+      !Number.isInteger(entry.quantity) ||
+      entry.quantity < 1 ||
+      entry.quantity > MAX_ITEM_QUANTITY
+    )
+      return {
+        messages: [
+          `Item quantity must be an integer from 1 to ${MAX_ITEM_QUANTITY}.`,
+        ],
+      };
+    names.add(name.toLowerCase());
+    inventory.push({ name, quantity: entry.quantity });
+  }
+  return { inventory, messages: [] };
 }
 
 export function validatePartyIds(value: unknown): {
