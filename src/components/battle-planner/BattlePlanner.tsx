@@ -16,7 +16,6 @@ import {
   type BattleCalcBreakdown,
 } from 'adapters/battleCalc';
 import { calculateBattleSpeed } from 'calc-runtime';
-import { Generations } from 'calc-runtime/core/data/index';
 import {
   chooseAiSwitchIn,
   predictAiGraph,
@@ -26,6 +25,12 @@ import AiDecisionGraph from './AiDecisionGraph';
 import { getMovePriority } from 'adapters/movePriority';
 import type { RankedSwitchIn } from 'ai/runAndBunAi';
 import { useActiveAiProfile } from '../../nuzlocke/useActiveAiProfile';
+import { useActiveInventory } from '../../nuzlocke/useActiveInventory';
+import {
+  buildFullAutoPlan,
+  type AutoPlanResult,
+  type AutoPlanSafety,
+} from 'adapters/autoPlan';
 import type {
   BattleStatId,
   BattleStatusName,
@@ -58,6 +63,7 @@ type BattlePlannerProps = {
   actions: BattlePlanAction[];
   onActionsChange: Dispatch<SetStateAction<BattlePlanAction[]>>;
   onAttackerRosterSelectionChange?: (pokemonId: string) => void;
+  onAutoPlanPartyChange?: (pokemonIds: readonly string[]) => string | undefined;
   onBack: () => void;
 };
 
@@ -136,18 +142,6 @@ function filterSwitchPokemonOptions(
       value.toLowerCase().includes(normalizedSearch),
     ),
   );
-}
-
-function filterNamedOptions(
-  options: { name: string }[],
-  searchTerm: string,
-): { name: string }[] {
-  const normalizedSearch = searchTerm.trim().toLowerCase();
-  return normalizedSearch
-    ? options.filter((option) =>
-        option.name.toLowerCase().includes(normalizedSearch),
-      )
-    : options;
 }
 
 type MovePreview = {
@@ -272,14 +266,19 @@ export default function BattlePlanner({
   actions,
   onActionsChange,
   onAttackerRosterSelectionChange,
+  onAutoPlanPartyChange,
   onBack,
 }: BattlePlannerProps) {
   const aiProfile = useActiveAiProfile();
+  const inventory = useActiveInventory();
+  const [autoPlanSummary, setAutoPlanSummary] = useState<{
+    headline: string;
+    notes: readonly string[];
+  }>();
+  const [autoPlanSafety, setAutoPlanSafety] = useState<AutoPlanSafety>('any');
   const [attackerItemOverrides, setAttackerItemOverrides] = useState<
     Record<string, string>
   >({});
-  const [itemTargetPokemonId, setItemTargetPokemonId] =
-    useState(attackerRosterId);
   const attackerRosterWithItems = useMemo(
     () =>
       attackerRoster.map((entry) => {
@@ -292,13 +291,6 @@ export default function BattlePlanner({
             };
       }),
     [attackerItemOverrides, attackerRoster],
-  );
-  const itemOptions = useMemo(
-    () =>
-      Array.from(Generations.get(generation).items).map((item) => ({
-        name: item.name,
-      })),
-    [generation],
   );
   // Remember which party selection each picker choice was made against, so a later party click
   // replaces the starting Pokémon unless the plan already contains switches.
@@ -334,19 +326,6 @@ export default function BattlePlanner({
       ? attacker
       : { ...attacker, item: item || undefined };
   }, [activeStartingIds.attacker, attacker, attackerItemOverrides]);
-  const itemTargetId = attackerRosterWithItems.some(
-    (entry) => entry.id === itemTargetPokemonId,
-  )
-    ? itemTargetPokemonId
-    : activeStartingIds.attacker;
-  const itemTargetEntry = attackerRosterWithItems.find(
-    (entry) => entry.id === itemTargetId,
-  );
-  const itemTargetItem = itemTargetEntry
-    ? (attackerItemOverrides[itemTargetEntry.id] ??
-      itemTargetEntry.combatant.item ??
-      '')
-    : '';
   const results = useMemo(
     () =>
       buildBattlePlanResults({
@@ -607,7 +586,93 @@ export default function BattlePlanner({
     return groups;
   }, []);
 
-  const resetPlan = () => onActionsChange([]);
+  const resetPlan = () => {
+    onActionsChange([]);
+    setAttackerItemOverrides({});
+  };
+
+  const confirmReplace = () =>
+    actions.length === 0 ||
+    window.confirm('Replace the current plan with an auto plan?');
+
+  const applyItemChanges = (
+    changes: Readonly<Record<string, string | undefined>>,
+  ) => {
+    if (Object.keys(changes).length === 0) return;
+    setAttackerItemOverrides((current) => ({
+      ...current,
+      ...Object.fromEntries(
+        Object.entries(changes).map(([id, item]) => [id, item ?? '']),
+      ),
+    }));
+  };
+
+  const describeOutcome = (plan: AutoPlanResult) => {
+    if (plan.outcome === 'guaranteed-ko') {
+      return `Defeats the whole opposing party in ${plan.turns} turns, with no Pokémon at risk.`;
+    }
+    if (plan.outcome === 'risky-ko') {
+      return `Defeats the whole opposing party in ${plan.turns} turns, but a damage roll could faint one of yours.`;
+    }
+    return 'No line found that defeats the whole opposing party.';
+  };
+
+  // Plans the whole battle: best lead, held items, switches and the AI's predicted replacements.
+  const runFullAutoPlan = () => {
+    if (!confirmReplace()) return;
+    const plan = buildFullAutoPlan({
+      generation,
+      field,
+      attackerRoster: attackerRosterWithItems,
+      defenderRoster,
+      attackerRosterId: activeStartingIds.attacker,
+      defenderRosterId: activeStartingIds.defender,
+      useRunAndBunAi: aiProfile === 'run-and-bun',
+      safety: autoPlanSafety,
+      availableItems: inventory,
+    });
+    if (plan.actions.length === 0) {
+      setAutoPlanSummary({
+        headline: 'No plan found.',
+        notes: plan.notes,
+      });
+      return;
+    }
+
+    const partyIds = [
+      ...new Set([
+        plan.startingAttackerId ?? activeStartingIds.attacker,
+        ...plan.actions.flatMap((action) =>
+          action.actor === 'attacker' && action.type === 'switch'
+            ? [action.targetPokemonId]
+            : [],
+        ),
+      ]),
+    ];
+    const partyError = onAutoPlanPartyChange?.(partyIds);
+    if (partyError) {
+      setAutoPlanSummary({
+        headline: 'Party not updated.',
+        notes: [partyError],
+      });
+      return;
+    }
+
+    applyItemChanges(plan.itemChanges);
+    onActionsChange(plan.actions);
+    const lead = plan.startingAttackerId;
+    if (lead && lead !== activeStartingIds.attacker) {
+      setStartingPokemonIds((current) => ({
+        ...current,
+        attacker: { id: lead, basis: attackerRosterId },
+      }));
+      onAttackerRosterSelectionChange?.(lead);
+    }
+    setAutoPlanSummary({
+      headline: describeOutcome(plan),
+      notes: plan.notes,
+    });
+  };
 
   const getActorRoster = (actor: BattlePlanActor) =>
     actor === 'attacker' ? attackerRosterWithItems : defenderRoster;
@@ -1025,7 +1090,6 @@ export default function BattlePlanner({
                     }));
                     if (side === 'attacker') {
                       onAttackerRosterSelectionChange?.(id);
-                      setItemTargetPokemonId(id);
                     }
                   }}
                   ariaLabel={`${side === 'attacker' ? 'Attacker' : 'Defender'} starting Pokémon`}
@@ -1046,81 +1110,34 @@ export default function BattlePlanner({
               </label>
             ))}
           </div>
-          {itemTargetEntry && (
-            <details className="mt-2">
-              <summary className="small fw-semibold text-secondary">
-                Compare my Pokémon&apos;s starting item
-              </summary>
-              <p className="small text-body-secondary mt-1 mb-2">
-                Changes apply from turn 1 whenever that Pokémon is active.
-              </p>
-              <div className="d-flex flex-wrap align-items-end gap-2">
-                <label className="d-grid small fw-semibold text-secondary">
-                  <span>Pokémon</span>
-                  <SearchableTypePicker
-                    value={itemTargetId}
-                    options={getRosterOptions('attacker')}
-                    onSelect={setItemTargetPokemonId}
-                    ariaLabel="Item comparison Pokémon"
-                    placeholder="— Select Pokémon —"
-                    filterOptions={filterSwitchPokemonOptions}
-                    getTypes={(option) => option.types}
-                    getDisplayName={(option) => option.displayName}
-                    renderLeading={(option) => (
-                      <PokemonSprite
-                        className="battle-plan-switch-sprite"
-                        name={option.species}
-                        alt=""
-                      />
-                    )}
-                    getGroup={(option) => option.group}
-                    emptyMessage="No Pokémon found"
-                  />
-                </label>
-                <label className="d-grid small fw-semibold text-secondary">
-                  <span>Starting item</span>
-                  <SearchableTypePicker
-                    value={itemTargetItem}
-                    options={itemOptions}
-                    onSelect={(item) =>
-                      setAttackerItemOverrides((current) => ({
-                        ...current,
-                        [itemTargetEntry.id]: item,
-                      }))
-                    }
-                    ariaLabel="Starting item"
-                    placeholder="— No item —"
-                    filterOptions={filterNamedOptions}
-                    getTypes={() => []}
-                    emptyMessage="No items found"
-                  />
-                </label>
-                {attackerItemOverrides[itemTargetEntry.id] !== undefined && (
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-outline-secondary"
-                    onClick={() =>
-                      setAttackerItemOverrides((current) => {
-                        const next = { ...current };
-                        delete next[itemTargetEntry.id];
-                        return next;
-                      })
-                    }
-                  >
-                    Restore saved item
-                  </button>
-                )}
-              </div>
-            </details>
-          )}
         </div>
         <div className="battle-planner-header-actions d-flex gap-2">
+          <select
+            className="form-select form-select-sm w-auto"
+            aria-label="Auto plan safety"
+            value={autoPlanSafety}
+            onChange={(event) =>
+              setAutoPlanSafety(event.target.value as AutoPlanSafety)
+            }
+          >
+            <option value="any">Allow risk</option>
+            <option value="no-death">No deaths on any roll</option>
+            <option value="crit-safe">No deaths, even on crits</option>
+          </select>
           <button
             type="button"
             className="btn btn-sm btn-outline-secondary text-nowrap"
             onClick={onBack}
           >
             Back to calculator
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm btn-primary text-nowrap"
+            onClick={runFullAutoPlan}
+            title="Replace the plan with a line for the whole battle, including switches"
+          >
+            Auto plan battle
           </button>
           <button
             type="button"
@@ -1195,6 +1212,79 @@ export default function BattlePlanner({
           </button>
         </div>
       </div>
+
+      {autoPlanSummary && (
+        <div className="mb-3" role="status">
+          <p className="fw-semibold mb-1">{autoPlanSummary.headline}</p>
+          {autoPlanSummary.notes.length > 0 && (
+            <ul className="small text-secondary mb-0 ps-3">
+              {autoPlanSummary.notes.map((note) => (
+                <li key={note}>{note}</li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+
+      <section className="battle-plan-party mb-4" aria-label="Your party">
+        <h3 className="h6 mb-2">Your party</h3>
+        <table className="table table-sm align-middle mb-0">
+          <thead>
+            <tr className="small text-secondary">
+              <th scope="col">Pokémon</th>
+              <th scope="col">Held item</th>
+            </tr>
+          </thead>
+          <tbody>
+            {attackerRosterWithItems
+              .filter(
+                (entry) =>
+                  entry.source === 'party' ||
+                  (entry.source === 'current' &&
+                    entry.id === activeStartingIds.attacker),
+              )
+              .map((entry) => {
+                const saved = attackerRoster.find(
+                  (original) => original.id === entry.id,
+                )?.combatant.item;
+                const held = entry.combatant.item;
+                return (
+                  <tr key={entry.id}>
+                    <th scope="row" className="fw-semibold">
+                      <span className="d-inline-flex align-items-center gap-2">
+                        <PokemonSprite
+                          className="battle-plan-party-sprite"
+                          name={entry.combatant.species || entry.combatant.name}
+                          alt=""
+                        />
+                        {entry.label}
+                        {entry.id === activeStartingIds.attacker && (
+                          <span className="small fw-normal text-secondary">
+                            Lead
+                          </span>
+                        )}
+                      </span>
+                    </th>
+                    <td>
+                      {held !== saved ? (
+                        <>
+                          <span className="fw-semibold">
+                            {held || 'No item'}
+                          </span>
+                          <span className="small text-secondary ms-2">
+                            was <s>{saved || 'no item'}</s>
+                          </span>
+                        </>
+                      ) : (
+                        held || <span className="text-secondary">No item</span>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+          </tbody>
+        </table>
+      </section>
 
       <ol className="battle-plan-list list-unstyled m-0 p-0 d-grid gap-3">
         {turns.map((turn, turnIndex) => (
