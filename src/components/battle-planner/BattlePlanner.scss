@@ -24,6 +24,23 @@
   object-fit: contain;
 }
 
+.battle-plan-party-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr));
+  gap: 0.5rem 1.5rem;
+}
+
+.battle-plan-party-member {
+  min-width: 0;
+}
+
+.battle-plan-party-sprite {
+  width: 2.5rem;
+  height: 2.5rem;
+  flex: none;
+  object-fit: contain;
+}
+
 .battle-plan-sprite {
   width: 3.25rem;
   height: 3.25rem;

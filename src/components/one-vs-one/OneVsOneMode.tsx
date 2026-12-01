@@ -36,6 +36,7 @@ import {
   mergeImportedPokemonSets,
   removeImportedPokemonSet,
   saveImportedPokemonSets,
+  savePartyPokemonSetIds,
 } from '../../import/pokemonSetStorage';
 import type { ImportedPokemonSet } from '../../import/pokemonSet';
 import type { PokemonPreset } from '../../import/legacySets/legacyPresetCatalog';
@@ -123,6 +124,7 @@ export default function OneVsOneMode() {
   const [importedSets, setImportedSets] = useState<ImportedPokemonSet[]>(() =>
     loadImportedPokemonSets(),
   );
+  const [partyIds, setPartyIds] = useState(loadPartyPokemonSetIds);
   const [importText, setImportText] = useState('');
   const [importErrors, setImportErrors] = useState<string[]>([]);
   const [exportText, setExportText] = useState('');
@@ -255,7 +257,7 @@ export default function OneVsOneMode() {
     : trainerGroups;
 
   const plannerRosters = useMemo(() => {
-    const partyIds = new Set(loadPartyPokemonSetIds());
+    const partyIdSet = new Set(partyIds);
     const attackerInitialId =
       selectedImportedSetIds.attacker ?? 'current-attacker';
     const attackerRoster: BattlePlanRosterEntry[] = [
@@ -263,7 +265,7 @@ export default function OneVsOneMode() {
         id: attackerInitialId,
         label: draft.attacker.name || draft.attacker.species,
         source: selectedImportedSetIds.attacker
-          ? partyIds.has(selectedImportedSetIds.attacker)
+          ? partyIdSet.has(selectedImportedSetIds.attacker)
             ? 'party'
             : 'box'
           : 'current',
@@ -275,7 +277,7 @@ export default function OneVsOneMode() {
         .map((set) => ({
           id: set.id,
           label: set.nickname || set.species,
-          source: partyIds.has(set.id) ? 'party' : 'box',
+          source: partyIdSet.has(set.id) ? 'party' : 'box',
           combatant: applyLibraryBaseStats(
             applyImportedPokemonSet(draft.attacker, set, availableSpecies),
             libraryBaseStats,
@@ -347,6 +349,7 @@ export default function OneVsOneMode() {
     generation,
     importedSets,
     libraryBaseStats,
+    partyIds,
     plannerAttackerEdits,
     selectedImportedSetIds.attacker,
     selectedPresetIds.defender,
@@ -810,6 +813,22 @@ export default function OneVsOneMode() {
           actions={plannerActions}
           onActionsChange={setPlannerActions}
           onAttackerRosterSelectionChange={setPlannerAttackerPanelTargetId}
+          onAutoPlanPartyChange={(ids) => {
+            if (ids.some((id) => !importedSets.some((set) => set.id === id))) {
+              return 'Save the current Pokémon to your box before adding it to the party.';
+            }
+            if (
+              ids.join('\0') !== partyIds.join('\0') &&
+              !window.confirm(
+                'Replace your saved party with the Pokémon used in this plan?',
+              )
+            ) {
+              return 'The existing party was kept.';
+            }
+            savePartyPokemonSetIds(ids);
+            setPartyIds([...ids]);
+            return undefined;
+          }}
           onBack={() => setIsPlannerOpen(false)}
         />
       ) : (
@@ -891,6 +910,8 @@ export default function OneVsOneMode() {
           importedSets={importedSets}
           onDeleteSet={deleteImportedSet}
           onSelectSet={selectPartyAttacker}
+          onPartyChange={() => setPartyIds(loadPartyPokemonSetIds())}
+          selectedPartyIds={partyIds}
           matchups={boxMatchups}
           matchupTargetLabel={matchupDefender.label}
           matchupSettings={matchupSettings}

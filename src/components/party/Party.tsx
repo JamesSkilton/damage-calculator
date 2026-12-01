@@ -24,6 +24,7 @@ type PartyProps = {
   onDeleteSet: (id: string) => void;
   onSelectSet: (set: ImportedPokemonSet) => void;
   onPartyChange?: () => void;
+  selectedPartyIds?: readonly string[];
   matchups?: ReadonlyMap<string, BoxMatchup>;
   matchupTargetLabel?: string;
   matchupSettings?: MatchupSettings;
@@ -79,6 +80,7 @@ export default function Party({
   onDeleteSet,
   onSelectSet,
   onPartyChange,
+  selectedPartyIds,
   matchups,
   matchupTargetLabel,
   matchupSettings,
@@ -90,6 +92,9 @@ export default function Party({
   const [draggedSetId, setDraggedSetId] = useState<string>();
   const [draggedFromParty, setDraggedFromParty] = useState(false);
   const [matchupSettingsOpen, setMatchupSettingsOpen] = useState(false);
+  useEffect(() => {
+    if (selectedPartyIds) setPartyIds([...selectedPartyIds]);
+  }, [selectedPartyIds]);
   const species = useMemo<SpeciesOption[]>(() => buildSpeciesCatalog(9), []);
   const typesBySpecies = useMemo(
     () => new Map(species.map((option) => [option.name, option.types])),
@@ -109,25 +114,21 @@ export default function Party({
     .filter((set): set is ImportedPokemonSet => Boolean(set));
 
   const toggleParty = (id: string) => {
-    setPartyIds((current) => {
-      const next = current.includes(id)
-        ? current.filter((partyId) => partyId !== id)
-        : current.length < PARTY_LIMIT
-          ? [...current, id]
-          : current;
-      savePartyPokemonSetIds(next);
-      onPartyChange?.();
-      return next;
-    });
+    const next = partyIds.includes(id)
+      ? partyIds.filter((partyId) => partyId !== id)
+      : partyIds.length < PARTY_LIMIT
+        ? [...partyIds, id]
+        : partyIds;
+    setPartyIds(next);
+    savePartyPokemonSetIds(next);
+    onPartyChange?.();
   };
 
   const deleteSet = (id: string) => {
-    setPartyIds((current) => {
-      const next = current.filter((partyId) => partyId !== id);
-      savePartyPokemonSetIds(next);
-      onPartyChange?.();
-      return next;
-    });
+    const next = partyIds.filter((partyId) => partyId !== id);
+    setPartyIds(next);
+    savePartyPokemonSetIds(next);
+    onPartyChange?.();
     onDeleteSet(id);
   };
 
@@ -143,25 +144,19 @@ export default function Party({
 
   const addDraggedSetToParty = () => {
     if (!draggedSetId || draggedFromParty) return;
-    setPartyIds((current) => {
-      if (current.includes(draggedSetId) || current.length >= PARTY_LIMIT) {
-        return current;
-      }
-      const next = [...current, draggedSetId];
-      savePartyPokemonSetIds(next);
-      onPartyChange?.();
-      return next;
-    });
+    if (partyIds.includes(draggedSetId) || partyIds.length >= PARTY_LIMIT) return;
+    const next = [...partyIds, draggedSetId];
+    setPartyIds(next);
+    savePartyPokemonSetIds(next);
+    onPartyChange?.();
   };
 
   const removeDraggedSetFromParty = () => {
     if (!draggedSetId || !draggedFromParty) return;
-    setPartyIds((current) => {
-      const next = current.filter((id) => id !== draggedSetId);
-      savePartyPokemonSetIds(next);
-      onPartyChange?.();
-      return next;
-    });
+    const next = partyIds.filter((id) => id !== draggedSetId);
+    setPartyIds(next);
+    savePartyPokemonSetIds(next);
+    onPartyChange?.();
   };
 
   return (

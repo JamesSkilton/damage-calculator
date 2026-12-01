@@ -8,7 +8,7 @@ import {
   within,
 } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import '@testing-library/jest-dom/vitest';
 import App from 'App';
 import { emptyStats } from '../../import/pokemonSet';
@@ -16,15 +16,153 @@ import {
   saveImportedPokemonSets,
   savePartyPokemonSetIds,
   loadImportedPokemonSets,
+  loadPartyPokemonSetIds,
 } from '../../import/pokemonSetStorage';
+import * as autoPlan from 'adapters/autoPlan';
+import { createMoveDraft } from '../combatant/moves/moveDraft';
 
 afterEach(() => {
   cleanup();
   sessionStorage.clear();
   localStorage.clear();
+  vi.restoreAllMocks();
 });
 
 describe('one-vs-one battle planner', () => {
+  it('keeps the existing party when replacement is declined and selects a box lead when accepted', () => {
+    const makeSet = (id: string, species: string) => ({
+      id,
+      generation: 9 as const,
+      species,
+      level: 50,
+      nature: 'Serious',
+      evs: emptyStats(0),
+      ivs: emptyStats(31),
+      moves: ['Tackle'],
+      item: 'Oran Berry',
+    });
+    saveImportedPokemonSets([
+      makeSet('old', 'Pikachu'),
+      makeSet('lead', 'Eevee'),
+    ]);
+    savePartyPokemonSetIds(['old']);
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    vi.spyOn(autoPlan, 'buildFullAutoPlan').mockReturnValue({
+      startingAttackerId: 'lead',
+      attackerItem: 'Oran Berry',
+      actions: [
+        {
+          id: 'hit',
+          actor: 'attacker',
+          type: 'move',
+          move: createMoveDraft('Tackle'),
+        },
+      ],
+      itemChanges: {},
+      outcome: 'guaranteed-ko',
+      turns: 1,
+      notes: [],
+    });
+    render(
+      <MemoryRouter initialEntries={['/one-vs-one']}>
+        <App />
+      </MemoryRouter>,
+    );
+    fireEvent.click(screen.getByText('Manage party and imported Pokemon'));
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Load Pikachu into attacker' }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Plan battle' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Auto plan battle' }));
+    expect(loadPartyPokemonSetIds()).toEqual(['old']);
+    expect(
+      screen.getByText('The existing party was kept.'),
+    ).toBeInTheDocument();
+
+    confirm.mockReturnValue(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Auto plan battle' }));
+    expect(loadPartyPokemonSetIds()).toEqual(['lead']);
+    expect(
+      screen.getByRole('textbox', { name: 'Attacker starting Pokémon' }),
+    ).toHaveAttribute('placeholder', 'Eevee');
+    const party = within(
+      screen.getByRole('region', { name: 'Battle planner' }),
+    ).getByRole('region', { name: 'Your party' });
+    expect(within(party).getByText('Oran Berry')).toBeInTheDocument();
+  });
+
+  it('replaces the party with the planned lead and switches and shows their held items', () => {
+    const makeSet = (id: string, species: string, item: string) => ({
+      id,
+      generation: 9 as const,
+      species,
+      level: 50,
+      nature: 'Serious',
+      evs: emptyStats(0),
+      ivs: emptyStats(31),
+      moves: ['Tackle'],
+      item,
+    });
+    saveImportedPokemonSets([
+      makeSet('old', 'Pikachu', 'Light Ball'),
+      makeSet('lead', 'Eevee', 'Oran Berry'),
+      makeSet('switch', 'Charmander', 'Charcoal'),
+    ]);
+    savePartyPokemonSetIds(['old']);
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    vi.spyOn(autoPlan, 'buildFullAutoPlan').mockReturnValue({
+      startingAttackerId: 'lead',
+      attackerItem: 'Oran Berry',
+      actions: [
+        {
+          id: 'hit',
+          actor: 'attacker',
+          type: 'move',
+          move: createMoveDraft('Tackle'),
+        },
+        {
+          id: 'switch',
+          actor: 'attacker',
+          type: 'switch',
+          targetPokemonId: 'switch',
+        },
+      ],
+      itemChanges: { switch: 'Leftovers' },
+      outcome: 'guaranteed-ko',
+      turns: 1,
+      notes: [],
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/one-v-one']}>
+        <App />
+      </MemoryRouter>,
+    );
+    fireEvent.click(screen.getByText('Manage party and imported Pokemon'));
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Load Pikachu into attacker' }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Plan battle' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Auto plan battle' }));
+
+    expect(loadPartyPokemonSetIds()).toEqual(['lead', 'switch']);
+    const table = within(
+      screen.getByRole('region', { name: 'Battle planner' }),
+    ).getByRole('region', { name: 'Your party' });
+    expect(within(table).getByText('Eevee')).toBeInTheDocument();
+    expect(within(table).getByText('Oran Berry')).toBeInTheDocument();
+    expect(within(table).getByText('Charmander')).toBeInTheDocument();
+    expect(within(table).getByText('Leftovers')).toBeInTheDocument();
+    expect(within(table).getByText('Charcoal')).toBeInTheDocument();
+    expect(within(table).queryByText('Pikachu')).not.toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Remove Eevee from party' }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Remove Charmander from party' }),
+    ).toBeInTheDocument();
+  });
+
   it('shows both sides of the matchup and edits their critical hits independently', () => {
     saveImportedPokemonSets([
       {
