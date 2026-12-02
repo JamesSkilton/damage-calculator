@@ -7,6 +7,7 @@ import type {
   BattlePlanHpRange,
   BattlePlanHealing,
   BattlePlanRosterEntry,
+  BattlePlanPartyState,
 } from 'domain/battlePlan';
 import type { BattleStatBoosts, BattleStatusName } from 'domain/shared';
 import { calculateEndOfTurnResidual, isBattleGrounded, type EndOfTurnResidual } from 'calc-runtime';
@@ -118,17 +119,73 @@ function createHpRange(min: number, max: number): BattlePlanHpRange {
   return { min: Math.max(0, min), max: Math.max(0, max) };
 }
 
-export function buildBattlePlanResults({
-  generation,
-  attacker,
-  defender,
-  field,
-  actions,
-  attackerRoster = [],
-  defenderRoster = [],
-  attackerRosterId,
-  defenderRosterId,
-}: BattlePlanInput): BattlePlanStepResult[] {
+export function buildBattlePlanResults(
+  input: BattlePlanInput,
+): BattlePlanStepResult[] {
+  return runBattlePlan(input, false).results;
+}
+
+export function simulateBattlePlan(
+  input: BattlePlanInput,
+): { results: BattlePlanStepResult[]; partyState: BattlePlanPartyState } {
+  return runBattlePlan(input, true);
+}
+
+export function healBattlePlanParty(
+  generation: BattlePlanInput['generation'],
+  field: BattlePlanInput['field'],
+  roster: readonly BattlePlanRosterEntry[],
+  partyState: BattlePlanPartyState,
+): BattlePlanPartyState {
+  return Object.fromEntries(
+    roster.map((entry) => {
+      const state = partyState[entry.id];
+      if (!state) throw new Error(`Missing party state for ${entry.label}.`);
+      const maxHp =
+        state.maxHp ??
+        calculateEndOfTurnResidual({
+          generation,
+          field,
+          combatant: entry.combatant,
+          toxicCounter: 0,
+        }).maxHp;
+      const fainted = state.maxHp !== undefined && state.hp.max === 0;
+      const maybeFainted =
+        state.maxHp !== undefined && state.hp.min === 0 && state.hp.max > 0;
+      return [
+        entry.id,
+        {
+          hp: fainted
+            ? createHpRange(0, 0)
+            : createHpRange(maybeFainted ? 0 : maxHp, maxHp),
+          maxHp,
+          status: undefined,
+          item: entry.combatant.item,
+          itemState: 'held' as const,
+        },
+      ];
+    }),
+  );
+}
+
+function runBattlePlan(
+  {
+    generation,
+    attacker,
+    defender,
+    field,
+    actions,
+    attackerRoster = [],
+    defenderRoster = [],
+    attackerRosterId,
+    defenderRosterId,
+    initialPartyState,
+  }: BattlePlanInput,
+  capturePartyState: boolean,
+): {
+  results: BattlePlanStepResult[];
+  partyState: BattlePlanPartyState;
+} {
   const rosters: Record<'attacker' | 'defender', BattlePlanRosterEntry[]> = {
     attacker:
       attackerRoster.length > 0
@@ -155,6 +212,26 @@ export function buildBattlePlanResults({
             },
           ],
   };
+  if (initialPartyState) {
+    rosters.attacker = rosters.attacker.map((entry) => {
+      const state = initialPartyState[entry.id];
+      if (!state) return entry;
+      if (state.item !== entry.combatant.item) {
+        throw new Error(`Held item changed for ${entry.label} between battles.`);
+      }
+      return {
+        ...entry,
+        combatant: {
+          ...entry.combatant,
+          boosts: { hp: 0, atk: 0, def: 0, spa: 0, spd: 0, spe: 0 },
+          abilityOn:
+            entry.combatant.ability === 'Unburden'
+              ? false
+              : entry.combatant.abilityOn,
+        },
+      };
+    });
+  }
   const activeIds = {
     attacker: attackerRosterId ?? rosters.attacker[0].id,
     defender: defenderRosterId ?? rosters.defender[0].id,
@@ -199,11 +276,20 @@ export function buildBattlePlanResults({
   let stepEvents: string[] = [];
   let stepHealing: BattlePlanHealing[] = [];
   const maxHpById = new Map<string, number>();
-  for (const entry of [...rosters.attacker, ...rosters.defender]) {
-    hpById.set(
-      entry.id,
-      createHpRange(entry.combatant.currentHp, entry.combatant.currentHp),
-    );
+  for (const side of ['attacker', 'defender'] as const) {
+    for (const entry of rosters[side]) {
+      const state = side === 'attacker' ? initialPartyState?.[entry.id] : undefined;
+      hpById.set(
+        entry.id,
+        state?.hp ??
+          createHpRange(entry.combatant.currentHp, entry.combatant.currentHp),
+      );
+      if (state?.maxHp !== undefined) maxHpById.set(entry.id, state.maxHp);
+      if (state?.itemState === 'consumed') consumedItems.add(entry.id);
+      if (state?.itemState === 'maybe-consumed')
+        maybeConsumedItems.add(entry.id);
+      if (state?.unconsumedHp) unconsumedHp.set(entry.id, state.unconsumedHp);
+    }
   }
   const getActiveEntry = (actor: 'attacker' | 'defender') =>
     rosters[actor].find((entry) => entry.id === activeIds[actor]);
@@ -233,9 +319,12 @@ export function buildBattlePlanResults({
   let currentField = field;
   const statusById = new Map<string, BattleStatusName | undefined>();
   const toxicCounterById = new Map<string, number>();
-  for (const entry of [...rosters.attacker, ...rosters.defender]) {
-    statusById.set(entry.id, entry.combatant.status);
-    toxicCounterById.set(entry.id, entry.combatant.toxicCounter);
+  for (const side of ['attacker', 'defender'] as const) {
+    for (const entry of rosters[side]) {
+      const state = side === 'attacker' ? initialPartyState?.[entry.id] : undefined;
+      statusById.set(entry.id, state ? state.status : entry.combatant.status);
+      toxicCounterById.set(entry.id, state ? 0 : entry.combatant.toxicCounter);
+    }
   }
 
   const boostsById = new Map<string, BattleStatBoosts>();
@@ -996,6 +1085,29 @@ export function buildBattlePlanResults({
         boostsById.set(activeEntry.id, next);
       }
       if (action.hp !== undefined) {
+        if (action.hp === 0 && !maxHpById.has(activeEntry.id)) {
+          try {
+            const maxHp = calculateEndOfTurnResidual({
+              generation,
+              combatant: activeEntry.combatant,
+              field: currentField,
+              toxicCounter: 0,
+            }).maxHp;
+            maxHpById.set(activeEntry.id, maxHp);
+          } catch (error) {
+            return {
+              action,
+              damage: createHpRange(0, 0),
+              cumulativeDamage,
+              attackerHp,
+              defenderHp,
+              targetHp: getHp(activeEntry),
+              targetMaxHp: 0,
+              isKo: false,
+              error: `Unable to determine HP for ${activeEntry.label}: ${error instanceof Error ? error.message : String(error)}`,
+            };
+          }
+        }
         const known = maxHpById.get(activeEntry.id);
         const hp = Math.max(0, known ? Math.min(known, action.hp) : action.hp);
         hpById.set(activeEntry.id, createHpRange(hp, hp));
@@ -1643,7 +1755,7 @@ export function buildBattlePlanResults({
     };
   };
 
-  return actions.map((action) => {
+  const results = actions.map<BattlePlanStepResult>((action) => {
     stepEvents = [];
     stepHealing = [];
     if (action.type === 'move' && action.pokemonId) {
@@ -1689,4 +1801,24 @@ export function buildBattlePlanResults({
       },
     };
   });
+  const partyState: BattlePlanPartyState = capturePartyState
+    ? Object.fromEntries(
+        rosters.attacker.map((entry) => [
+          entry.id,
+          {
+            hp: { ...getHp(entry) },
+            maxHp: maxHpById.get(entry.id),
+            status: statusById.get(entry.id),
+            item: entry.combatant.item,
+            itemState: consumedItems.has(entry.id)
+              ? 'consumed'
+              : maybeConsumedItems.has(entry.id)
+                ? 'maybe-consumed'
+                : 'held',
+            unconsumedHp: unconsumedHp.get(entry.id),
+          },
+        ]),
+      )
+    : {};
+  return { results, partyState };
 }

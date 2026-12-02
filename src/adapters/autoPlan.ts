@@ -6,6 +6,7 @@ import type {
 import type {
   BattlePlanAction,
   BattlePlanMove,
+  BattlePlanPartyState,
   BattlePlanRosterEntry,
   BattlePlanStepResult,
 } from 'domain/battlePlan';
@@ -54,27 +55,6 @@ const STATUS_CURE_BERRIES: Record<string, string> = {
   frz: 'Aspear Berry',
 };
 
-const RESIST_BERRIES: Record<string, string> = {
-  Normal: 'Chilan Berry',
-  Fire: 'Occa Berry',
-  Water: 'Passho Berry',
-  Electric: 'Wacan Berry',
-  Grass: 'Rindo Berry',
-  Ice: 'Yache Berry',
-  Fighting: 'Chople Berry',
-  Poison: 'Kebia Berry',
-  Ground: 'Shuca Berry',
-  Flying: 'Coba Berry',
-  Psychic: 'Payapa Berry',
-  Bug: 'Tanga Berry',
-  Rock: 'Charti Berry',
-  Ghost: 'Kasib Berry',
-  Dragon: 'Haban Berry',
-  Dark: 'Colbur Berry',
-  Steel: 'Babiri Berry',
-  Fairy: 'Roseli Berry',
-};
-
 /** An item in the player's bag that the planner may hand to a party member. */
 export interface AvailableItem {
   name: string;
@@ -117,6 +97,8 @@ export interface AutoPlanInput {
   attackerFirstTurnOut?: boolean;
   /** Whether the defender is on its first turn after switching in. Defaults to true. */
   defenderFirstTurnOut?: boolean;
+  /** Party condition carried into a continued fight. */
+  initialPartyState?: BattlePlanPartyState;
   /** Items the player owns. When given, only these (and the held item) are tried; otherwise a generic shortlist is. */
   availableItems?: readonly AvailableItem[];
 }
@@ -129,6 +111,9 @@ export interface FullAutoPlanInput {
   attackerRosterId: string;
   defenderRosterId: string;
   useRunAndBunAi: boolean;
+  initialPartyState?: BattlePlanPartyState;
+  /** Keep the supplied lead when it remains alive. */
+  lockStartingAttacker?: boolean;
   /** Risk the plan may take with fainting. Defaults to `any`. */
   safety?: AutoPlanSafety;
   /** Items the player owns; the planner hands them out across the party where they help. */
@@ -228,7 +213,7 @@ function entryMoves(entry: BattlePlanRosterEntry): BattlePlanMove[] {
   return moves.filter((move) => move.name.trim());
 }
 
-/** Items worth trying for this matchup: damage boosters, survivability, and cures for what the defender can inflict. */
+/** Try every recognized owned item, or a generic shortlist when no bag is available. */
 function getCandidateItems(
   input: {
     generation: BattleGeneration;
@@ -240,6 +225,19 @@ function getCandidateItems(
 ): (string | undefined)[] {
   const { generation, attacker } = input;
   const data = Generations.get(generation);
+  if (available) {
+    const items: (string | undefined)[] = [attacker.item];
+    const seen = new Set([toID(attacker.item ?? '')]);
+    for (const item of available) {
+      if (item.quantity <= 0) continue;
+      const candidate = data.items.get(toID(item.name));
+      if (!candidate || seen.has(candidate.id)) continue;
+      seen.add(candidate.id);
+      items.push(candidate.name);
+    }
+    return items;
+  }
+
   const moves = attackerMoveNames.map((name) => data.moves.get(toID(name)));
   const categories = new Set(moves.map((move) => move?.category));
   const names: string[] = [];
@@ -250,7 +248,7 @@ function getCandidateItems(
     const boost = move?.type ? TYPE_BOOST_ITEMS[move.type] : undefined;
     if (boost) names.push(boost);
   }
-  names.push('Leftovers', 'Sitrus Berry');
+  names.push('Leftovers', 'Oran Berry', 'Sitrus Berry');
   const inflicted = input.defenderMoves.map((move) =>
     getInflictedStatus(generation, move.name, attacker.types, undefined),
   );
@@ -259,31 +257,9 @@ function getCandidateItems(
     if (berry) names.push(berry);
   }
   if (inflicted.some(Boolean)) names.push('Lum Berry');
-  if (available) {
-    // Only items the player owns are on the table, including ones whose use depends on the opponent.
-    names.push('Assault Vest', 'Eviolite', 'Focus Sash');
-    for (const move of input.defenderMoves) {
-      const berry = RESIST_BERRIES[data.moves.get(toID(move.name))?.type ?? ''];
-      if (berry) names.push(berry);
-    }
-  }
-
-  const owned = available
-    ? new Map(
-        available
-          .filter((item) => item.quantity > 0)
-          .map((item) => [toID(item.name), item.name]),
-      )
-    : undefined;
   const seen = new Set<string | undefined>();
   const items: (string | undefined)[] = [];
-  for (const candidate of [attacker.item, ...names]) {
-    const name =
-      candidate && owned
-        ? (owned.get(toID(candidate)) ??
-          (candidate === attacker.item ? candidate : undefined))
-        : candidate;
-    if (candidate && !name) continue;
+  for (const name of [attacker.item, ...names]) {
     if (seen.has(name)) continue;
     seen.add(name);
     if (name && !data.items.get(toID(name))) continue;
@@ -376,6 +352,7 @@ function searchWithItem(
       defenderRoster: input.defenderRoster,
       attackerRosterId: input.attackerRosterId,
       defenderRosterId: input.defenderRosterId,
+      initialPartyState: input.initialPartyState,
     });
 
   const live = (
@@ -388,14 +365,15 @@ function searchWithItem(
       ? side === 'attacker'
         ? last.attackerHp.max
         : last.defenderHp.max
-      : 0;
+      : input.initialPartyState?.[entry.id]?.hp.min;
     return {
       ...entry.combatant,
-      currentHp: hp || entry.combatant.currentHp,
+      currentHp: hp === undefined ? entry.combatant.currentHp : Math.max(1, hp),
       status:
         last && entry.id in last.statuses
           ? last.statuses[entry.id]
-          : entry.combatant.status,
+          : (input.initialPartyState?.[entry.id]?.status ??
+            entry.combatant.status),
       boosts: last?.boosts[entry.id] ?? entry.combatant.boosts,
       item:
         last?.items[entry.id] === 'consumed' ? undefined : entry.combatant.item,
@@ -763,7 +741,7 @@ function assignLoadout(
     }));
     const base = costs[0].cost;
     for (const { item, cost } of costs.slice(1)) {
-      if (base - cost > 0.001) options.push({ entry, item, gain: base - cost });
+      if (base - cost > 1e-9) options.push({ entry, item, gain: base - cost });
     }
   }
 
@@ -812,7 +790,9 @@ export function buildFullAutoPlan(input: FullAutoPlanInput): AutoPlanResult {
   };
   if (!start || !opponent) return failed;
 
-  const loadout = assignLoadout(input, input.availableItems);
+  const loadout = input.initialPartyState
+    ? { items: new Map<string, string | undefined>() }
+    : assignLoadout(input, input.availableItems);
   const attackerRoster = input.attackerRoster.map((entry) =>
     loadout.items.has(entry.id)
       ? {
@@ -838,19 +818,38 @@ export function buildFullAutoPlan(input: FullAutoPlanInput): AutoPlanResult {
           defenderMoves: entryMoves(opponent),
           useRunAndBunAi: input.useRunAndBunAi,
           safety: input.safety,
+          initialPartyState: input.initialPartyState,
         },
         [entry.combatant.item],
       ),
     );
   // Leading with the best matchup costs nothing, unlike switching to it on turn 1.
-  let planStart = attackerRoster.find((entry) => entry.id === start.id)!;
+  const availableStarts = attackerRoster.filter((entry) => {
+    const state = input.initialPartyState?.[entry.id];
+    return !(state?.maxHp !== undefined && state.hp.max === 0);
+  });
+  if (availableStarts.length === 0) {
+    return {
+      ...failed,
+      notes: ['No available party member can start this fight.'],
+    };
+  }
+  let planStart =
+    availableStarts.find((entry) => entry.id === start.id) ??
+    availableStarts[0];
   let leadCost = entryCost(planStart);
-  for (const entry of attackerRoster) {
-    if (entry.id === planStart.id) continue;
-    const cost = entryCost(entry);
-    if (cost < leadCost - 0.001) {
-      planStart = entry;
-      leadCost = cost;
+  const startingState = input.initialPartyState?.[start.id];
+  const canChooseLead =
+    !input.lockStartingAttacker ||
+    (startingState?.maxHp !== undefined && startingState.hp.max === 0);
+  if (canChooseLead) {
+    for (const entry of availableStarts) {
+      if (entry.id === planStart.id) continue;
+      const cost = entryCost(entry);
+      if (cost < leadCost - 0.001) {
+        planStart = entry;
+        leadCost = cost;
+      }
     }
   }
   let leadNote: string | undefined;
@@ -870,6 +869,7 @@ export function buildFullAutoPlan(input: FullAutoPlanInput): AutoPlanResult {
       defenderRoster: input.defenderRoster,
       attackerRosterId: input.attackerRosterId,
       defenderRosterId: input.defenderRosterId,
+      initialPartyState: input.initialPartyState,
     });
 
   const advance = (
@@ -931,7 +931,8 @@ export function buildFullAutoPlan(input: FullAutoPlanInput): AutoPlanResult {
         status:
           last && entry.id in last.statuses
             ? last.statuses[entry.id]
-            : entry.combatant.status,
+            : (input.initialPartyState?.[entry.id]?.status ??
+              entry.combatant.status),
         boosts: last?.boosts[entry.id] ?? entry.combatant.boosts,
         item:
           last?.items[entry.id] === 'consumed'
@@ -965,6 +966,14 @@ export function buildFullAutoPlan(input: FullAutoPlanInput): AutoPlanResult {
     roster: readonly BattlePlanRosterEntry[],
     state: BattleState,
   ) => roster.filter((entry) => !state.fainted.has(entry.id));
+  const carriedPartyIds = new Set(
+    input.initialPartyState
+      ? input.attackerRoster
+          .filter((entry) => entry.source === 'party')
+          .map((entry) => entry.id)
+      : [],
+  );
+  if (input.initialPartyState) carriedPartyIds.add(input.attackerRosterId);
 
   let state: BattleState = {
     actions: [],
@@ -973,11 +982,26 @@ export function buildFullAutoPlan(input: FullAutoPlanInput): AutoPlanResult {
     defenderId: input.defenderRosterId,
     attackerFirstTurnOut: true,
     defenderFirstTurnOut: true,
-    hp: new Map(),
-    fainted: new Set(),
+    hp: new Map(
+      Object.entries(input.initialPartyState ?? {}).map(([id, member]) => [
+        id,
+        member.maxHp !== undefined && member.hp.max === 0
+          ? 0
+          : Math.max(1, member.hp.min),
+      ]),
+    ),
+    fainted: new Set(
+      Object.entries(input.initialPartyState ?? {})
+        .filter(
+          ([, member]) => member.maxHp !== undefined && member.hp.max === 0,
+        )
+        .map(([id]) => id),
+    ),
   };
   const notes: string[] = [];
-  if (loadout.items.size === 0) {
+  if (input.initialPartyState) {
+    notes.push('Carried HP, status, and held-item condition are preserved.');
+  } else if (loadout.items.size === 0) {
     notes.push(
       input.availableItems
         ? 'No item in your bag improves on what the party already holds.'
@@ -993,6 +1017,7 @@ export function buildFullAutoPlan(input: FullAutoPlanInput): AutoPlanResult {
   for (let iteration = 0; iteration < limit; iteration++) {
     const defenderLeft = alive(input.defenderRoster, state);
     const usedAttackerIds = new Set([
+      ...carriedPartyIds,
       planStart.id,
       ...state.actions.flatMap((action) =>
         action.actor === 'attacker' && action.type === 'switch'
@@ -1134,6 +1159,8 @@ export function buildFullAutoPlan(input: FullAutoPlanInput): AutoPlanResult {
           safety: input.safety,
           attackerFirstTurnOut: trial.attackerFirstTurnOut,
           defenderFirstTurnOut: trial.defenderFirstTurnOut,
+          initialPartyState:
+            trial.actions.length === 0 ? input.initialPartyState : undefined,
         },
         [attackerSnapshot.combatant.item],
       );

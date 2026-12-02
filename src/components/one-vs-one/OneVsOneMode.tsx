@@ -49,9 +49,12 @@ import { buildSpeciesCatalog } from '../combatant/species/speciesCatalog';
 import BattleFieldControls from './BattleFieldControls';
 import PokemonSetTools from './PokemonSetTools';
 import BattleResultPanel from './BattleResultPanel';
-import BattlePlanner from '../battle-planner/BattlePlanner';
+import BattlePlanner, {
+  type PreviousFight,
+} from '../battle-planner/BattlePlanner';
 import type {
   BattlePlanAction,
+  BattlePlanPartyState,
   BattlePlanRosterEntry,
 } from 'domain/battlePlan';
 import type { BattleCombatant } from 'domain/index';
@@ -77,6 +80,16 @@ type PlannerAttackerEdit = {
   moves: MoveDraft[];
 };
 
+type FightSequence = {
+  progressKey: string;
+  roster: readonly BattlePlanRosterEntry[];
+  partyState: BattlePlanPartyState;
+  leadId: string;
+  selectedLeadId: string;
+  healed: boolean;
+  previousFights: readonly PreviousFight[];
+};
+
 export default function OneVsOneMode() {
   const {
     generation,
@@ -98,6 +111,9 @@ export default function OneVsOneMode() {
   );
   const [isPlannerOpen, setIsPlannerOpen] = useState(false);
   const [plannerActions, setPlannerActions] = useState<BattlePlanAction[]>([]);
+  const [fightSequence, setFightSequence] = useState<FightSequence>();
+  const activeSequence =
+    fightSequence?.progressKey === progressKey ? fightSequence : undefined;
   const [plannerAttackerEdits, setPlannerAttackerEdits] = useState<
     Record<string, PlannerAttackerEdit>
   >({});
@@ -255,6 +271,15 @@ export default function OneVsOneMode() {
   const activeTrainerGroups = isUserLibrarySelected
     ? userTrainerGroups
     : trainerGroups;
+  const activeTrainerIndex = activeTrainerGroups.findIndex(
+    (group) => group.trainerName === activeTrainerName,
+  );
+  const nextTrainerGroup =
+    activeTrainerIndex >= 0
+      ? activeTrainerGroups[activeTrainerIndex + 1]
+      : undefined;
+  const nextTrainerPreset = nextTrainerGroup?.presets[0];
+  const firstTrainerPreset = activeTrainerGroups[0]?.presets[0];
 
   const plannerRosters = useMemo(() => {
     const partyIdSet = new Set(partyIds);
@@ -310,14 +335,19 @@ export default function OneVsOneMode() {
       {
         id: defenderInitialId,
         label: draft.defender.name || draft.defender.species,
-        source: selectedPresetIds.defender
-          ? (activeTrainerName ?? 'trainer')
-          : 'current',
+        source:
+          selectedPresetIds.defender || selectedImportedSetIds.defender
+            ? (activeTrainerName ?? 'trainer')
+            : 'current',
         combatant: draft.defender,
         moves: defenderMoves.slots,
       },
       ...(activeGroup?.presets ?? [])
-        .filter((preset) => preset.id !== defenderInitialId)
+        .filter(
+          (preset) =>
+            preset.id !==
+            (selectedPresetIds.defender ?? selectedImportedSetIds.defender),
+        )
         .map((preset) => ({
           id: preset.id,
           label: `${preset.species} · ${preset.buildName}`,
@@ -352,6 +382,7 @@ export default function OneVsOneMode() {
     partyIds,
     plannerAttackerEdits,
     selectedImportedSetIds.attacker,
+    selectedImportedSetIds.defender,
     selectedPresetIds.defender,
   ]);
 
@@ -466,6 +497,12 @@ export default function OneVsOneMode() {
       previousPresetLibraryId.current = presetLibraryId;
     }
   }, [presetLibraryId]);
+
+  useEffect(() => {
+    setFightSequence((current) =>
+      current && current.progressKey !== progressKey ? undefined : current,
+    );
+  }, [progressKey]);
 
   useEffect(() => {
     saveOneVsOneProgress(progressKey, {
@@ -799,6 +836,7 @@ export default function OneVsOneMode() {
     <section className="one-vs-one-screen">
       {isPlannerOpen ? (
         <BattlePlanner
+          key={`${progressKey}-${activeSequence?.previousFights.length ?? 0}`}
           generation={generation}
           attacker={draft.attacker}
           defender={draft.defender}
@@ -806,14 +844,114 @@ export default function OneVsOneMode() {
           availableMoves={availableMoves}
           attackerMoves={attackerMoves.slots}
           defenderMoves={defenderMoves.slots}
-          attackerRoster={plannerRosters.attackerRoster}
+          attackerRoster={
+            activeSequence?.roster ?? plannerRosters.attackerRoster
+          }
           defenderRoster={plannerRosters.defenderRoster}
-          attackerRosterId={plannerRosters.attackerInitialId}
+          attackerRosterId={
+            activeSequence?.selectedLeadId ?? plannerRosters.attackerInitialId
+          }
           defenderRosterId={plannerRosters.defenderInitialId}
           actions={plannerActions}
           onActionsChange={setPlannerActions}
+          initialPartyState={activeSequence?.partyState}
+          lockAttackerLead={Boolean(activeSequence)}
+          originalAttackerLeadId={activeSequence?.leadId}
+          onStartingAttackerChange={(id) =>
+            setFightSequence((current) =>
+              current?.progressKey === progressKey
+                ? { ...current, selectedLeadId: id }
+                : current,
+            )
+          }
+          currentFightName={activeTrainerName}
+          nextFightName={
+            nextTrainerPreset ? nextTrainerGroup?.trainerName : undefined
+          }
+          previousFights={activeSequence?.previousFights}
+          onContinueFight={({
+            healed,
+            leadId,
+            roster,
+            partyState,
+            results,
+          }) => {
+            const next = nextTrainerPreset;
+            if (!next) throw new Error('There is no next fight in order.');
+            setFightSequence({
+              progressKey,
+              roster,
+              partyState,
+              leadId,
+              selectedLeadId: leadId,
+              healed,
+              previousFights: [
+                ...(activeSequence?.previousFights ?? []),
+                { name: activeTrainerName ?? 'Current fight', results },
+              ],
+            });
+            setPlannerActions([]);
+            if (isUserLibrarySelected) selectImportedSet('defender', next);
+            else selectPreset('defender', next);
+          }}
+          onStartNewSequence={() => {
+            if (
+              !window.confirm(
+                'Start a new plan and discard the previous fight snapshots?',
+              )
+            )
+              return;
+            setFightSequence(undefined);
+            setPlannerActions([]);
+            if (firstTrainerPreset) {
+              if (isUserLibrarySelected) {
+                selectImportedSet('defender', firstTrainerPreset);
+              } else {
+                selectPreset('defender', firstTrainerPreset);
+              }
+            }
+          }}
           onAttackerRosterSelectionChange={setPlannerAttackerPanelTargetId}
           onAutoPlanPartyChange={(ids) => {
+            if (activeSequence) {
+              const addableIds = [
+                ...new Set(
+                  ids.filter(
+                    (id) =>
+                      importedSets.some((set) => set.id === id) &&
+                      !partyIds.includes(id),
+                  ),
+                ),
+              ];
+              const additions = addableIds.slice(
+                0,
+                Math.max(0, 6 - partyIds.length),
+              );
+              if (
+                additions.length > 0 &&
+                !window.confirm(
+                  `Add ${additions.length === 1 ? 'this Pokémon' : 'these Pokémon'} to your saved party?`,
+                )
+              ) {
+                return 'The existing party was kept.';
+              }
+              const nextPartyIds = [...partyIds, ...additions];
+              savePartyPokemonSetIds(nextPartyIds);
+              setPartyIds(nextPartyIds);
+              setFightSequence((current) =>
+                current?.progressKey === progressKey
+                  ? {
+                      ...current,
+                      roster: current.roster.map((entry) =>
+                        nextPartyIds.includes(entry.id)
+                          ? { ...entry, source: 'party' }
+                          : entry,
+                      ),
+                    }
+                  : current,
+              );
+              return undefined;
+            }
             if (ids.some((id) => !importedSets.some((set) => set.id === id))) {
               return 'Save the current Pokémon to your box before adding it to the party.';
             }
@@ -833,6 +971,12 @@ export default function OneVsOneMode() {
         />
       ) : (
         <>
+          {activeSequence && (
+            <p role="status" className="text-body-secondary">
+              Your previous fight is saved in this plan. Select Plan battle to
+              continue with the next fight in order and the carried party.
+            </p>
+          )}
           <div className="d-flex justify-content-end">
             <button
               type="button"
@@ -898,106 +1042,116 @@ export default function OneVsOneMode() {
         </>
       )}
 
-      <details className="party-manager" open={isPlannerOpen}>
-        <summary>Manage party and imported Pokemon</summary>
-        {isPlannerOpen && (
-          <p className="px-3 pt-3 mb-0 text-body-secondary">
-            Click a Pokemon below to replace the active Pokemon in this part of
-            the plan.
-          </p>
-        )}
-        <Party
-          importedSets={importedSets}
-          onDeleteSet={deleteImportedSet}
-          onSelectSet={selectPartyAttacker}
-          onPartyChange={() => setPartyIds(loadPartyPokemonSetIds())}
-          selectedPartyIds={partyIds}
-          matchups={boxMatchups}
-          matchupTargetLabel={matchupDefender.label}
-          matchupSettings={matchupSettings}
-          onMatchupSettingsChange={(settings) => {
-            setMatchupSettings(settings);
-            saveMatchupSettings(settings);
-          }}
-        />
-      </details>
+      {!(isPlannerOpen && activeSequence) && (
+        <details className="party-manager" open={isPlannerOpen}>
+          <summary>Manage party and imported Pokemon</summary>
+          {isPlannerOpen && (
+            <p className="px-3 pt-3 mb-0 text-body-secondary">
+              Click a Pokemon below to replace the active Pokemon in this part
+              of the plan.
+            </p>
+          )}
+          <Party
+            importedSets={importedSets}
+            onDeleteSet={deleteImportedSet}
+            onSelectSet={selectPartyAttacker}
+            onPartyChange={() => setPartyIds(loadPartyPokemonSetIds())}
+            selectedPartyIds={partyIds}
+            matchups={boxMatchups}
+            matchupTargetLabel={matchupDefender.label}
+            matchupSettings={matchupSettings}
+            onMatchupSettingsChange={(settings) => {
+              setMatchupSettings(settings);
+              saveMatchupSettings(settings);
+            }}
+          />
+        </details>
+      )}
 
       <div className="one-vs-one-panels">
-        <CombatantPanel
-          title="Attacker panel"
-          description="Edit the attacking combatant before calculating damage."
-          combatant={attackerPanelCombatant}
-          onChange={(attacker) => {
-            if (isEditingOtherPlannerAttacker) {
-              updatePlannerAttackerEdit({ combatant: attacker });
-              return;
+        <fieldset
+          disabled={Boolean(activeSequence)}
+          className="border-0 p-0 m-0 min-w-0"
+        >
+          <legend className="visually-hidden">
+            Attacker Pokémon and moves
+          </legend>
+          <CombatantPanel
+            title="Attacker panel"
+            description="Edit the attacking combatant before calculating damage."
+            combatant={attackerPanelCombatant}
+            onChange={(attacker) => {
+              if (isEditingOtherPlannerAttacker) {
+                updatePlannerAttackerEdit({ combatant: attacker });
+                return;
+              }
+              if (attacker.item !== draft.attacker.item) {
+                saveAttackerItem(attacker.item);
+              }
+              setDraft((current) => ({
+                ...current,
+                attacker,
+              }));
+            }}
+            generation={generation}
+            moves={attackerPanelMoves}
+            availableMoves={availableMoves}
+            availableSpecies={availableSpecies}
+            importedSets={isEditingOtherPlannerAttacker ? [] : selectableSets}
+            onImportedSet={
+              isEditingOtherPlannerAttacker
+                ? undefined
+                : (set) => selectImportedSet('attacker', set)
             }
-            if (attacker.item !== draft.attacker.item) {
-              saveAttackerItem(attacker.item);
+            onImportedSetCleared={
+              isEditingOtherPlannerAttacker
+                ? undefined
+                : () => clearSelectedImportedSet('attacker')
             }
-            setDraft((current) => ({
-              ...current,
-              attacker,
-            }));
-          }}
-          generation={generation}
-          moves={attackerPanelMoves}
-          availableMoves={availableMoves}
-          availableSpecies={availableSpecies}
-          importedSets={isEditingOtherPlannerAttacker ? [] : selectableSets}
-          onImportedSet={
-            isEditingOtherPlannerAttacker
-              ? undefined
-              : (set) => selectImportedSet('attacker', set)
-          }
-          onImportedSetCleared={
-            isEditingOtherPlannerAttacker
-              ? undefined
-              : () => clearSelectedImportedSet('attacker')
-          }
-          selectedImportedSetId={
-            isEditingOtherPlannerAttacker
-              ? undefined
-              : selectedImportedSetIds.attacker
-          }
-          onUpdateImportedSet={
-            isEditingOtherPlannerAttacker
-              ? undefined
-              : () => updateImportedSet('attacker')
-          }
-          itemAutoSaved={
-            !isEditingOtherPlannerAttacker &&
-            importedSets.some(
-              (set) => set.id === selectedImportedSetIds.attacker,
-            )
-          }
-          presets={isEditingOtherPlannerAttacker ? [] : presets}
-          onPreset={
-            isEditingOtherPlannerAttacker
-              ? undefined
-              : (preset) => selectPreset('attacker', preset)
-          }
-          onPresetCleared={
-            isEditingOtherPlannerAttacker
-              ? undefined
-              : () => clearSelectedPreset('attacker')
-          }
-          selectedPresetId={
-            isEditingOtherPlannerAttacker
-              ? undefined
-              : selectedPresetIds.attacker
-          }
-          onMovesChange={(moves) => {
-            if (isEditingOtherPlannerAttacker) {
-              updatePlannerAttackerEdit({ moves: [...moves] });
-              return;
+            selectedImportedSetId={
+              isEditingOtherPlannerAttacker
+                ? undefined
+                : selectedImportedSetIds.attacker
             }
-            setAttackerMoves((current) => ({
-              ...current,
-              slots: moves,
-            }));
-          }}
-        />
+            onUpdateImportedSet={
+              isEditingOtherPlannerAttacker
+                ? undefined
+                : () => updateImportedSet('attacker')
+            }
+            itemAutoSaved={
+              !isEditingOtherPlannerAttacker &&
+              importedSets.some(
+                (set) => set.id === selectedImportedSetIds.attacker,
+              )
+            }
+            presets={isEditingOtherPlannerAttacker ? [] : presets}
+            onPreset={
+              isEditingOtherPlannerAttacker
+                ? undefined
+                : (preset) => selectPreset('attacker', preset)
+            }
+            onPresetCleared={
+              isEditingOtherPlannerAttacker
+                ? undefined
+                : () => clearSelectedPreset('attacker')
+            }
+            selectedPresetId={
+              isEditingOtherPlannerAttacker
+                ? undefined
+                : selectedPresetIds.attacker
+            }
+            onMovesChange={(moves) => {
+              if (isEditingOtherPlannerAttacker) {
+                updatePlannerAttackerEdit({ moves: [...moves] });
+                return;
+              }
+              setAttackerMoves((current) => ({
+                ...current,
+                slots: moves,
+              }));
+            }}
+          />
+        </fieldset>
         <CombatantPanel
           title="Defender panel"
           description="Edit the defending combatant before calculating damage."

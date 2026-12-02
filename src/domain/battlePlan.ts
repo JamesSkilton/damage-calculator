@@ -97,6 +97,20 @@ export interface BattlePlanHpRange {
 /** `maybe-consumed`: eaten on some damage rolls but not all of them. */
 export type BattlePlanItemState = 'held' | 'maybe-consumed' | 'consumed';
 
+/** Persistent condition of one party member between battles. */
+export interface BattlePlanPartyMemberState {
+  hp: BattlePlanHpRange;
+  maxHp?: number;
+  status?: BattleStatusName;
+  item?: string;
+  itemState: BattlePlanItemState;
+  unconsumedHp?: { alive?: BattlePlanHpRange; fainted: boolean };
+}
+
+export type BattlePlanPartyState = Readonly<
+  Record<string, BattlePlanPartyMemberState>
+>;
+
 export interface BattlePlanHealing {
   pokemonId: string;
   source: string;
@@ -150,4 +164,6 @@ export interface BattlePlanInput {
   defenderRoster?: readonly BattlePlanRosterEntry[];
   attackerRosterId?: string;
   defenderRosterId?: string;
+  /** Party condition from a preceding battle without a healing break. */
+  initialPartyState?: BattlePlanPartyState;
 }

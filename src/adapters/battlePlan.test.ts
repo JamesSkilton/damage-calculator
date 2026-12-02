@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildBattlePlanResults,
+  healBattlePlanParty,
+  simulateBattlePlan,
   replaceActivePokemonInPlanSegment,
 } from './battlePlan';
 import { buildBattleCalcBreakdowns } from './battleCalc';
@@ -9,6 +11,164 @@ import { createTeamDraft } from '../components/combatant/shared/combatantDraft';
 import { calculateBattleSpeed } from 'calc-runtime';
 
 describe('battle plan adapter', () => {
+  it('carries HP ranges and uncertain item consumption into the next fight', () => {
+    const team = createTeamDraft(9);
+    const move = {
+      name: 'Thunderbolt',
+      isCrit: false,
+      hits: 1,
+      isStellarFirstUse: false,
+      timesUsed: 1,
+    };
+    const base = {
+      generation: 9 as const,
+      attacker: { ...team.defender, currentHp: 0, item: 'Berry Juice' },
+      defender: { ...team.attacker, currentHp: 0 },
+      field: createBattleFieldDraft(9),
+    };
+    const hit = { id: 'hit', actor: 'defender' as const, type: 'move' as const, move };
+    const [probe] = buildBattlePlanResults({ ...base, actions: [hit] });
+    const setHp = {
+      id: 'set-hp',
+      actor: 'attacker' as const,
+      type: 'state' as const,
+      hp: Math.floor(probe.maxHp.attacker / 2) + probe.damage.max,
+      status: 'brn' as const,
+      boosts: { def: 2 },
+    };
+    const first = simulateBattlePlan({ ...base, actions: [setHp, hit] });
+    expect(first.partyState['initial-attacker'].itemState).toBe('maybe-consumed');
+    expect(first.partyState['initial-attacker'].unconsumedHp).toBeDefined();
+    const next = simulateBattlePlan({
+      ...base,
+      initialPartyState: first.partyState,
+      actions: [hit],
+    });
+    const continuous = simulateBattlePlan({
+      ...base,
+      actions: [setHp, hit, { ...hit, id: 'next-hit' }],
+    });
+    expect(next.results[0].attackerHp).toEqual(continuous.results[2].attackerHp);
+    expect(next.results[0].healing).toEqual(continuous.results[2].healing);
+    expect(next.results[0].statuses['initial-attacker']).toBe('brn');
+    expect(next.results[0].boosts['initial-attacker'].def).toBe(0);
+  });
+
+  it('carries a fainted party member without treating zero HP as full health', () => {
+    const team = createTeamDraft(9);
+    const base = { generation: 9 as const, ...team, field: createBattleFieldDraft(9) };
+    const move = {
+      name: 'Tackle',
+      isCrit: false,
+      hits: 1,
+      isStellarFirstUse: false,
+      timesUsed: 1,
+    };
+    const first = simulateBattlePlan({
+      ...base,
+      actions: [
+        { id: 'fainted', actor: 'attacker', type: 'state', hp: 0 },
+      ],
+    });
+    const next = simulateBattlePlan({
+      ...base,
+      initialPartyState: first.partyState,
+      actions: [{ id: 'move', actor: 'attacker', type: 'move', move }],
+    });
+    expect(next.results[0].attackerHp).toEqual({ min: 0, max: 0 });
+    expect(next.results[0].action).toMatchObject({ move: { skipped: true } });
+  });
+
+  it('carries benched Pokémon and consumed items independently', () => {
+    const team = createTeamDraft(9);
+    const lead = { ...team.attacker, currentHp: 100, item: 'Berry Juice' };
+    const bench = { ...team.attacker, currentHp: 80, status: 'par' as const };
+    const move = {
+      name: 'Tackle',
+      isCrit: false,
+      hits: 1,
+      isStellarFirstUse: false,
+      timesUsed: 1,
+    };
+    const base = {
+      generation: 9 as const,
+      attacker: lead,
+      defender: team.defender,
+      field: createBattleFieldDraft(9),
+      attackerRoster: [
+        { id: 'lead', label: 'Lead', source: 'party', combatant: lead, moves: [] },
+        { id: 'bench', label: 'Bench', source: 'party', combatant: bench, moves: [] },
+      ],
+      attackerRosterId: 'lead',
+    };
+    const first = simulateBattlePlan({
+      ...base,
+      actions: [
+        { id: 'hit', actor: 'defender', type: 'move', move },
+        { id: 'switch', actor: 'attacker', type: 'switch', targetPokemonId: 'bench' },
+        { id: 'clear', actor: 'attacker', type: 'state', status: 'none', hp: 42 },
+      ],
+    });
+    expect(first.partyState.lead.itemState).toBe('consumed');
+    expect(first.partyState.bench).toMatchObject({
+      hp: { min: 42, max: 42 },
+      status: undefined,
+    });
+    const next = simulateBattlePlan({
+      ...base,
+      initialPartyState: first.partyState,
+      actions: [
+        { id: 'hit-again', actor: 'defender', type: 'move', move },
+        { id: 'switch-again', actor: 'attacker', type: 'switch', targetPokemonId: 'bench' },
+      ],
+    });
+    expect(next.results[0].items.lead).toBe('consumed');
+    expect(next.results[0].healing).toEqual([]);
+    expect(next.results[1].attackerHp).toEqual({ min: 42, max: 42 });
+    expect(next.results[1].statuses.bench).toBeUndefined();
+  });
+
+  it('rejects changing an item while reusing an unhealed party state', () => {
+    const team = createTeamDraft(9);
+    const base = { generation: 9 as const, ...team, field: createBattleFieldDraft(9) };
+    const first = simulateBattlePlan({ ...base, actions: [] });
+    expect(() =>
+      simulateBattlePlan({
+        ...base,
+        attacker: { ...base.attacker, item: 'Oran Berry' },
+        initialPartyState: first.partyState,
+        actions: [],
+      }),
+    ).toThrow('Held item changed');
+  });
+
+  it('heals survivors and restores items without reviving fainted outcomes', () => {
+    const team = createTeamDraft(9);
+    const field = createBattleFieldDraft(9);
+    const roster = [
+      { id: 'alive', label: 'Alive', source: 'party', combatant: { ...team.attacker, item: 'Oran Berry' }, moves: [] },
+      { id: 'fainted', label: 'Fainted', source: 'party', combatant: team.attacker, moves: [] },
+      { id: 'maybe', label: 'Maybe', source: 'party', combatant: team.attacker, moves: [] },
+      { id: 'unknown', label: 'Unknown', source: 'party', combatant: team.attacker, moves: [] },
+    ];
+    const healed = healBattlePlanParty(9, field, roster, {
+      alive: { hp: { min: 5, max: 10 }, maxHp: 100, status: 'brn', item: 'Oran Berry', itemState: 'consumed' },
+      fainted: { hp: { min: 0, max: 0 }, maxHp: 100, itemState: 'held' },
+      maybe: { hp: { min: 0, max: 10 }, maxHp: 100, itemState: 'held' },
+      unknown: { hp: { min: 0, max: 0 }, itemState: 'held' },
+    });
+    expect(healed.alive).toMatchObject({
+      hp: { min: 100, max: 100 },
+      status: undefined,
+      item: 'Oran Berry',
+      itemState: 'held',
+    });
+    expect(healed.fainted.hp).toEqual({ min: 0, max: 0 });
+    expect(healed.maybe.hp).toEqual({ min: 0, max: 100 });
+    expect(healed.unknown.hp.max).toBeGreaterThan(0);
+    expect(healed.unknown.hp.min).toBe(healed.unknown.hp.max);
+  });
+
   it('applies guaranteed stat drops from damaging moves', () => {
     const team = createTeamDraft(9);
     const field = createBattleFieldDraft(9);
