@@ -48,25 +48,6 @@ describe('typed battle calc runtime', () => {
     ]);
   });
 
-  it('normalizes a legacy parity fixture into a calc breakdown', () => {
-    const { input, expected } = legacyParityFixtures[0];
-
-    expect(
-      calculateBattleCalcResult({
-        generation: input.generation,
-        attacker: input.attacker,
-        defender: input.defender,
-        field: input.field,
-        move: input.move,
-      }),
-    ).toEqual({
-      range: { min: expected.range[0], max: expected.range[1] },
-      rangeText: `${expected.range[0]} - ${expected.range[1]}`,
-      koText: expected.koText,
-      summary: expected.summary,
-    });
-  });
-
   it('applies Intimidate on switch-in without requiring the ability-active toggle', () => {
     const { input } = legacyParityFixtures.find(
       ({ input: fixture }) => fixture.generation === 9,

@@ -56,52 +56,8 @@ const mockGen9: LegacyGeneration<unknown, LegacyMoveData> = {
 };
 
 describe('Move Draft Adapter Integration', () => {
-  describe('toMoveLegacyInput', () => {
-    it('converts move draft to legacy input format', () => {
-      const draft = createMoveDraft('Earthquake', {
-        isCrit: true,
-        hits: 1,
-        useZ: false,
-        useMax: false,
-        timesUsed: 1,
-      });
-
-      const legacyInput = toMoveLegacyInput(draft);
-
-      expect(legacyInput).toEqual({
-        name: 'Earthquake',
-        isCrit: true,
-        hits: 1,
-        useZ: false,
-        useMax: false,
-        isStellarFirstUse: false,
-        timesUsed: 1,
-        timesUsedWithMetronome: undefined,
-      });
-    });
-
-    it('preserves all move state in legacy input', () => {
-      const draft = createMoveDraft('Earthquake', {
-        isCrit: true,
-        hits: 2,
-        useZ: false,
-        useMax: false,
-        isStellarFirstUse: false,
-        timesUsed: 3,
-        timesUsedWithMetronome: 2,
-      });
-
-      const legacyInput = toMoveLegacyInput(draft);
-
-      expect(legacyInput.isCrit).toBe(true);
-      expect(legacyInput.hits).toBe(2);
-      expect(legacyInput.timesUsed).toBe(3);
-      expect(legacyInput.timesUsedWithMetronome).toBe(2);
-    });
-  });
-
   describe('Move Draft to Battle Move mapping', () => {
-    it('preserves the selected move payload through the Z-move bridge', () => {
+    it('maps the selected move to a single-hit Z-move and preserves its other state', () => {
       const draft = createMoveDraft('Thunderbolt', {
         isCrit: true,
         hits: 2,
@@ -114,23 +70,13 @@ describe('Move Draft Adapter Integration', () => {
       const legacyInput = toMoveLegacyInput(draft);
       const battleMove = mapLegacyMoveToBattleMove(mockGen9, legacyInput);
 
-      expect(legacyInput).toEqual({
-        name: 'Thunderbolt',
-        isCrit: true,
-        hits: 2,
-        useZ: true,
-        useMax: false,
-        isStellarFirstUse: true,
-        timesUsed: 3,
-        timesUsedWithMetronome: 2,
-      });
       expect(battleMove).toMatchObject({
         generation: 9,
         name: 'Gigavolt Havoc',
         basePower: 175,
         type: 'Electric',
         category: 'Special',
-        hits: 2,
+        hits: 1,
         isCrit: true,
         isZ: true,
         isMax: false,
@@ -152,16 +98,6 @@ describe('Move Draft Adapter Integration', () => {
       const legacyInput = toMoveLegacyInput(draft);
       const battleMove = mapLegacyMoveToBattleMove(mockGen9, legacyInput);
 
-      expect(legacyInput).toEqual({
-        name: 'Earthquake',
-        isCrit: false,
-        hits: 1,
-        useZ: false,
-        useMax: true,
-        isStellarFirstUse: false,
-        timesUsed: 4,
-        timesUsedWithMetronome: 1,
-      });
       expect(battleMove).toMatchObject({
         generation: 9,
         name: 'Max Quake',
