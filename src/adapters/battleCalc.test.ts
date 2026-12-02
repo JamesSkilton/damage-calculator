@@ -124,4 +124,71 @@ describe('typed battle calc runtime', () => {
     expect(breakdowns[0].label).toBe('Night Shade');
     expect(breakdowns[0].result?.summary).toContain('Night Shade');
   });
+
+  it('derives damage frequencies and knockout chances from the current HP', () => {
+    const { input } = legacyParityFixtures[0];
+    const [breakdown] = buildBattleCalcBreakdowns({
+      generation: input.generation,
+      attacker: input.attacker,
+      defender: { ...input.defender, currentHp: 90 },
+      field: input.field,
+      moves: [createMoveDraft('Night Shade')],
+    });
+
+    expect(breakdown.details?.allDamageRolls).toEqual([50]);
+    expect(breakdown.details?.damageRollFrequency).toEqual([
+      { damage: 50, count: 1 },
+    ]);
+    expect(breakdown.details?.koBreakdown).toEqual([
+      { hits: 1, label: 'OHKO', chance: 0 },
+      { hits: 2, label: '2HKO', chance: 1 },
+      { hits: 3, label: '3HKO', chance: 0 },
+      { hits: 4, label: '4HKO', chance: 0 },
+    ]);
+    expect(breakdown.details?.isCritOhko).toBe(false);
+  });
+
+  it('computes fractional knockout chances for varying damage rolls', () => {
+    const { input } = legacyParityFixtures[1];
+    const [breakdown] = buildBattleCalcBreakdowns({
+      generation: input.generation,
+      attacker: input.attacker,
+      defender: { ...input.defender, currentHp: 210 },
+      field: input.field,
+      moves: [createMoveDraft('Judgment')],
+    });
+
+    expect(breakdown.details?.koBreakdown).toEqual([
+      { hits: 1, label: 'OHKO', chance: 0.5625 },
+      { hits: 2, label: '2HKO', chance: 0.4375 },
+      { hits: 3, label: '3HKO', chance: 0 },
+      { hits: 4, label: '4HKO', chance: 0 },
+    ]);
+  });
+
+  it('applies defender type overrides to both normal and critical calculations', () => {
+    const { input } = legacyParityFixtures.find(
+      ({ input: fixture }) => fixture.generation === 9,
+    )!;
+    const options = {
+      generation: input.generation,
+      attacker: input.attacker,
+      defender: { ...input.defender, item: undefined, currentHp: 1 },
+      field: input.field,
+      moves: [createMoveDraft('Tackle')],
+    };
+    const [immune] = buildBattleCalcBreakdowns({
+      ...options,
+      defenderTypes: ['Ghost'],
+    });
+    const [vulnerable] = buildBattleCalcBreakdowns({
+      ...options,
+      defenderTypes: ['Normal'],
+    });
+
+    expect(immune.result?.range.max).toBe(0);
+    expect(immune.details?.isCritOhko).toBe(false);
+    expect(vulnerable.result!.range.min).toBeGreaterThan(0);
+    expect(vulnerable.details?.isCritOhko).toBe(true);
+  });
 });

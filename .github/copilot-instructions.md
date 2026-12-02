@@ -2,6 +2,12 @@
 
 When asked to create a pull request, fetch the latest `main` and create a new branch from the updated remote `main`. Apply the requested changes to that branch, ensure it includes the latest `main` before opening the pull request, and target `main`. Preserve existing work and do not overwrite or discard uncommitted changes.
 
+# Code structure
+
+- Extract a function when it names a meaningful operation, separates distinct logic, or removes real duplication; keep straightforward, single-use code inline when extraction would obscure it.
+- Move related code into its own file when it has a cohesive responsibility or a distinct dependency boundary and the split makes navigation or testing clearer. Prefer existing module conventions and keep public entry points stable where practical.
+- Do not split solely to meet a line count or create one file per function. Keep tightly coupled code together, avoid circular dependencies and speculative abstractions, and preserve behavior when reorganizing.
+
 # Testing
 
 - Add tests for meaningful user-visible behavior, risky boundaries, and regressions not already covered. Do not add tests solely for coverage targets or one test per function.
