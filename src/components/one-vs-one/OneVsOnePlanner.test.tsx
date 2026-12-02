@@ -195,7 +195,7 @@ describe('one-vs-one battle planner', () => {
 
     fireEvent.click(screen.getByText('Manage party and imported Pokemon'));
     fireEvent.click(
-      screen.getByRole('button', { name: 'Load Pikachu into attacker' }),
+      screen.getByRole('button', { name: /^Load Pikachu into attacker(?:;|$)/ }),
     );
     const defenderPanel = screen.getByRole('article', {
       name: /Defender panel/,
@@ -292,19 +292,16 @@ describe('one-vs-one battle planner', () => {
     fireEvent.click(screen.getByText('Manage party and imported Pokemon'));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Matchup settings' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Matchup badge settings' }));
     const dialog = screen.getByRole('dialog', { name: 'Matchups vs Defender' });
     expect(
-      within(dialog).getByText(/A green border means it outspeeds/),
+      within(dialog).getByText(/Speed compares battle stats before move priority/),
     ).toBeInTheDocument();
-    expect(within(dialog).getByLabelText('Good if survives hits')).toHaveValue(
+    expect(within(dialog).getByLabelText('Lives badge threshold')).toHaveValue(
       4,
     );
-    expect(
-      within(dialog).getByLabelText('Excellent: survives hits'),
-    ).toHaveValue(2);
-    fireEvent.change(within(dialog).getByLabelText('Excellent: KOs in hits'), {
-      target: { value: '1' },
+    fireEvent.change(within(dialog).getByLabelText('Lives badge threshold'), {
+      target: { value: '2' },
     });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
@@ -312,8 +309,8 @@ describe('one-vs-one battle planner', () => {
     unmount();
     render(app());
     fireEvent.click(screen.getByText('Manage party and imported Pokemon'));
-    fireEvent.click(screen.getByRole('button', { name: 'Matchup settings' }));
-    expect(screen.getByLabelText('Excellent: KOs in hits')).toHaveValue(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Matchup badge settings' }));
+    expect(screen.getByLabelText('Lives badge threshold')).toHaveValue(2);
     fireEvent.keyDown(document, { key: 'Escape', code: 'Escape' });
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
@@ -480,7 +477,7 @@ describe('one-vs-one battle planner', () => {
     );
     fireEvent.click(screen.getByRole('option', { name: /Eevee/ }));
     fireEvent.click(
-      screen.getByRole('button', { name: 'Load Pikachu into attacker' }),
+      screen.getByRole('button', { name: /^Load Pikachu into attacker(?:;|$)/ }),
     );
 
     const panel = screen.getByRole('article', { name: /Attacker panel/ });

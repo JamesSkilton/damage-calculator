@@ -148,20 +148,25 @@ describe('buildAutoPlan', () => {
   });
 
   it('keeps a Choice item on a single move', () => {
-    const plan = buildAutoPlan(
-      createInput(['Thunderbolt', 'Quick Attack', 'Iron Tail'], ['Tackle']),
+    const input = createInput(
+      ['Thunderbolt', 'Quick Attack', 'Iron Tail'],
+      ['Tackle'],
+      { species: 'Blissey', types: ['Normal'], ability: 'Natural Cure' },
+    );
+    const plan = buildAutoPlan({
+      ...input,
+      attacker: { ...input.attacker, item: 'Choice Specs' },
+      availableItems: [],
+    });
+    const used = plan.actions.flatMap((action) =>
+      action.type === 'move' && action.actor === 'attacker'
+        ? [action.move.name]
+        : [],
     );
 
-    if (plan.attackerItem?.startsWith('Choice')) {
-      const used = new Set(
-        plan.actions.flatMap((action) =>
-          action.type === 'move' && action.actor === 'attacker'
-            ? [action.move.name]
-            : [],
-        ),
-      );
-      expect(used.size).toBe(1);
-    }
+    expect(plan.attackerItem).toBe('Choice Specs');
+    expect(used.length).toBeGreaterThan(1);
+    expect(new Set(used).size).toBe(1);
   });
 
   it('returns an empty plan when there are no damaging moves', () => {

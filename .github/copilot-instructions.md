@@ -2,6 +2,15 @@
 
 When asked to create a pull request, fetch the latest `main` and create a new branch from the updated remote `main`. Apply the requested changes to that branch, ensure it includes the latest `main` before opening the pull request, and target `main`. Preserve existing work and do not overwrite or discard uncommitted changes.
 
+# Testing
+
+- Add tests for meaningful user-visible behavior, risky boundaries, and regressions not already covered. Do not add tests solely for coverage targets or one test per function.
+- Choose the simplest level that proves the behavior. Preserve focused calculation, stateful battle, import, persistence, and API contract tests; avoid duplicating the same assertion across layers without a distinct integration risk.
+- Exercise production code and observable outcomes. Do not test constants, mocks, locally recreated logic, trivial accessors, or framework behavior. Avoid conditional assertions that can pass without exercising the scenario.
+- Prefer focused interaction and accessible-state assertions over incidental markup, broad snapshots, timing thresholds, or unrelated copy. Use precise expected values where calculation correctness or a data contract requires them.
+- When changing tests, retain distinct protections and consolidate or remove redundant tests only after checking what each covers. Add a regression test when fixing a bug if an existing test does not already catch it.
+- Run affected tests while developing and `npm test -- src` for source changes. The full `npm test` also includes server integration tests that require SQL Server and may skip when it is unavailable; do not treat skipped tests as validated.
+
 # Copilot Design Instructions — UI/UX Standards
 
 ## Design Philosophy
