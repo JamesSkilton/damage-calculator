@@ -9,6 +9,7 @@ import type {
   BattlePlanRosterEntry,
   BattlePlanPartyState,
 } from 'domain/battlePlan';
+import type { BattleCombatant } from 'domain/combatant';
 import type { BattleStatBoosts, BattleStatusName } from 'domain/shared';
 import { calculateEndOfTurnResidual, isBattleGrounded, type EndOfTurnResidual } from 'calc-runtime';
 import { buildBattleCalcBreakdowns } from './battleCalc';
@@ -319,11 +320,14 @@ function runBattlePlan(
   let currentField = field;
   const statusById = new Map<string, BattleStatusName | undefined>();
   const toxicCounterById = new Map<string, number>();
+  const typesById = new Map<string, BattleCombatant['types']>();
+  const typeOverridesById = new Map<string, BattleCombatant['types']>();
   for (const side of ['attacker', 'defender'] as const) {
     for (const entry of rosters[side]) {
       const state = side === 'attacker' ? initialPartyState?.[entry.id] : undefined;
       statusById.set(entry.id, state ? state.status : entry.combatant.status);
       toxicCounterById.set(entry.id, state ? 0 : entry.combatant.toxicCounter);
+      typesById.set(entry.id, entry.combatant.types);
     }
   }
 
@@ -333,6 +337,8 @@ function runBattlePlan(
   }
   const getBoosts = (entry: BattlePlanRosterEntry) =>
     boostsById.get(entry.id) ?? entry.combatant.boosts;
+  const getTypes = (entry: BattlePlanRosterEntry) =>
+    typesById.get(entry.id) ?? entry.combatant.types;
 
   const heldItem = (entry: BattlePlanRosterEntry) =>
     consumedItems.has(entry.id) ? undefined : entry.combatant.item;
@@ -708,6 +714,7 @@ function runBattlePlan(
   ) => ({
     ...entry.combatant,
     item: heldItem(entry),
+    types: getTypes(entry),
     abilityOn:
       entry.combatant.ability === 'Unburden'
         ? unburdenActive.has(entry.id)
@@ -956,6 +963,7 @@ function runBattlePlan(
               },
               field: currentField,
               toxicCounter: counter,
+              types: typeOverridesById.get(entry.id),
             });
           } catch {
             // Unknown species etc.: leave HP untouched.
@@ -1188,6 +1196,8 @@ function runBattlePlan(
       hpById.set(activeEntry.id, getHp(activeEntry));
       toxicCounterById.set(activeEntry.id, 0);
       boostsById.set(activeEntry.id, { ...activeEntry.combatant.boosts });
+      typesById.set(activeEntry.id, activeEntry.combatant.types);
+      typeOverridesById.delete(activeEntry.id);
       unburdenActive.delete(activeEntry.id);
       const sideKey = actor === 'attacker' ? 'attackerSide' : 'defenderSide';
       currentField = {
@@ -1249,7 +1259,10 @@ function runBattlePlan(
     }
 
     const actingCombatant = activeEntry.combatant;
-    const targetCombatant = targetEntry.combatant;
+    const targetCombatant = {
+      ...targetEntry.combatant,
+      types: getTypes(targetEntry),
+    };
     const targetHp = getHp(targetEntry);
     const actingHp = getHp(activeEntry);
 
@@ -1351,6 +1364,8 @@ function runBattlePlan(
       field: currentField,
       moves: [action.move],
       skipIntimidate: true,
+      attackerTypes: typeOverridesById.get(activeEntry.id),
+      defenderTypes: typeOverridesById.get(targetEntry.id),
     })[0];
 
     if (!result || result.error || !result.details) {
@@ -1553,6 +1568,34 @@ function runBattlePlan(
       const affectedActor = bounced ? actor : targetActor;
       const sideKey = affectedActor === 'attacker' ? 'attackerSide' : 'defenderSide';
       currentField = { ...currentField, [sideKey]: { ...currentField[sideKey], isStickyWeb: true } };
+    }
+    if (action.move.name === 'Soak' && generation >= 5 && !action.move.useMax) {
+      const targetSide =
+        targetActor === 'attacker' ? 'attackerSide' : 'defenderSide';
+      const soakFailure =
+        currentField[targetSide].isProtected
+          ? 'blocked by Protect'
+          : targetEntry.combatant.isTerastallized
+            ? 'the target has Terastallized'
+            : ['Multitype', 'RKS System'].includes(
+                  effectiveAbility(targetEntry) ?? '',
+                )
+              ? 'the target cannot have its type changed'
+              : getTypes(targetEntry).length === 1 &&
+                  getTypes(targetEntry)[0] === 'Water'
+                ? 'the target is already pure Water-type'
+                : undefined;
+      if (soakFailure) {
+        stepEvents.push(
+          `${targetEntry.label}: Soak failed because ${soakFailure}`,
+        );
+      } else if (resolvedTargetHp.max > 0) {
+        typesById.set(targetEntry.id, ['Water']);
+        typeOverridesById.set(targetEntry.id, ['Water']);
+        stepEvents.push(
+          `${targetEntry.label}: changed to pure Water-type from Soak`,
+        );
+      }
     }
     cumulativeDamage = isAttackerAction
       ? createHpRange(

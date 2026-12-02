@@ -25,6 +25,7 @@ function getGeneration(generation: BattleCombatant['generation']) {
 function createPokemon(
   generation: ReturnType<typeof getGeneration>,
   pokemon: BattleCombatant,
+  types?: BattleCombatant['types'],
 ) {
   if (!generation.species.get(toID(pokemon.species))) {
     throw new CalcRuntimeError(
@@ -51,9 +52,10 @@ function createPokemon(
     teraType: pokemon.isTerastallized === false ? undefined : pokemon.teratype,
     toxicCounter: pokemon.toxicCounter,
     moves: pokemon.moves as CoreData.MoveName[],
-    overrides: pokemon.baseStats
-      ? { baseStats: { ...pokemon.baseStats } }
-      : undefined,
+    overrides: {
+      ...(types ? { types: [...types] as CoreData.Specie['types'] } : {}),
+      ...(pokemon.baseStats ? { baseStats: { ...pokemon.baseStats } } : {}),
+    },
   });
 }
 
@@ -109,13 +111,15 @@ export function calculateBattleRuntime({
   generation: generationNumber,
   attacker: attackerInput,
   defender: defenderInput,
+  attackerTypes,
+  defenderTypes,
   move: moveInput,
   field: fieldInput,
   skipIntimidate,
 }: CalcRuntimeInput): CoreResult {
   const generation = getGeneration(generationNumber);
-  const attacker = createPokemon(generation, attackerInput);
-  const defender = createPokemon(generation, defenderInput);
+  const attacker = createPokemon(generation, attackerInput, attackerTypes);
+  const defender = createPokemon(generation, defenderInput, defenderTypes);
   const move = createMove(
     generation,
     attackerInput,
@@ -198,14 +202,16 @@ export function calculateEndOfTurnResidual({
   combatant,
   field: fieldInput,
   toxicCounter,
+  types,
 }: {
   generation: BattleCombatant['generation'];
   combatant: BattleCombatant;
   field: BattleField;
   toxicCounter: number;
+  types?: BattleCombatant['types'];
 }): EndOfTurnResidual {
   const generation = getGeneration(generationNumber);
-  const pokemon = createPokemon(generation, combatant);
+  const pokemon = createPokemon(generation, combatant, types);
   const maxHp = pokemon.maxHP();
   const field = createField(fieldInput);
   const sources: string[] = [];

@@ -193,6 +193,8 @@ function computeBattleCalcDetails({
   move,
   coreResult,
   skipIntimidate,
+  attackerTypes,
+  defenderTypes,
 }: {
   generation: BattleGeneration;
   attacker: BattleCombatant;
@@ -201,6 +203,8 @@ function computeBattleCalcDetails({
   move: BattleCalcMoveInput | BattleMove;
   coreResult: CoreResult;
   skipIntimidate?: boolean;
+  attackerTypes?: BattleCombatant['types'];
+  defenderTypes?: BattleCombatant['types'];
 }): BattleCalcDetails {
   const rolls = getDamageRolls(coreResult.damage);
   const maxHp = coreResult.defender.maxHP();
@@ -245,6 +249,8 @@ function computeBattleCalcDetails({
         isCrit: true,
       } as BattleCalcMoveInput,
       skipIntimidate,
+      attackerTypes,
+      defenderTypes,
     );
     isCritOhko = critResult.range()[0] >= curHp;
   } catch {
@@ -341,11 +347,15 @@ function runBattleCalc(
   field: BattleField,
   move: BattleCalcMoveInput | BattleMove,
   skipIntimidate?: boolean,
+  attackerTypes?: BattleCombatant['types'],
+  defenderTypes?: BattleCombatant['types'],
 ): CoreResult {
   return calculateBattleRuntime({
     generation,
     attacker,
     defender,
+    attackerTypes,
+    defenderTypes,
     move: createRuntimeMove(generation, move),
     field,
     skipIntimidate,
@@ -377,6 +387,8 @@ export function buildBattleCalcBreakdowns({
   field,
   moves,
   skipIntimidate,
+  attackerTypes,
+  defenderTypes,
 }: {
   generation: BattleGeneration;
   attacker: BattleCombatant;
@@ -384,6 +396,8 @@ export function buildBattleCalcBreakdowns({
   field: BattleField;
   moves: readonly BattleCalcMoveInput[];
   skipIntimidate?: boolean;
+  attackerTypes?: BattleCombatant['types'];
+  defenderTypes?: BattleCombatant['types'];
 }): BattleCalcBreakdown[] {
   return moves.reduce<BattleCalcBreakdown[]>((breakdowns, move, slotIndex) => {
     if (!move.name.trim()) {
@@ -398,6 +412,8 @@ export function buildBattleCalcBreakdowns({
         field,
         move,
         skipIntimidate,
+        attackerTypes,
+        defenderTypes,
       );
 
       breakdowns.push(
@@ -413,6 +429,8 @@ export function buildBattleCalcBreakdowns({
             move,
             coreResult,
             skipIntimidate,
+            attackerTypes,
+            defenderTypes,
           }),
           undefined,
         ),

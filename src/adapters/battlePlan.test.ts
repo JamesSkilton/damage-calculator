@@ -169,6 +169,114 @@ describe('battle plan adapter', () => {
     expect(healed.unknown.hp.min).toBe(healed.unknown.hp.max);
   });
 
+  it('applies Soak to later calculations until the target switches out', () => {
+    const team = createTeamDraft(9);
+    const field = createBattleFieldDraft(9);
+    const replacement = { ...team.defender, name: 'Replacement' };
+    const move = (name: string) => ({
+      name,
+      isCrit: false,
+      hits: 1,
+      isStellarFirstUse: false,
+      timesUsed: 1,
+    });
+    const [soak, whileSoaked, , afterSwitch] = buildBattlePlanResults({
+      generation: 9,
+      ...team,
+      field,
+      defenderRoster: [
+        {
+          id: 'initial',
+          label: 'Defender',
+          source: 'current',
+          combatant: team.defender,
+          moves: [],
+        },
+        {
+          id: 'replacement',
+          label: 'Replacement',
+          source: 'party',
+          combatant: replacement,
+          moves: [],
+        },
+      ],
+      actions: [
+        { id: 'soak', actor: 'attacker', type: 'move', move: move('Soak') },
+        {
+          id: 'while-soaked',
+          actor: 'attacker',
+          type: 'move',
+          move: move('Thunderbolt'),
+        },
+        {
+          id: 'switch',
+          actor: 'defender',
+          type: 'switch',
+          targetPokemonId: 'replacement',
+        },
+        {
+          id: 'after-switch',
+          actor: 'attacker',
+          type: 'move',
+          move: move('Thunderbolt'),
+        },
+      ],
+    });
+
+    expect(soak.itemEvents).toContain(
+      'Defender: changed to pure Water-type from Soak',
+    );
+    expect(whileSoaked.damage.max).toBeGreaterThan(afterSwitch.damage.max);
+  });
+
+  it('does not apply Soak to protected, Terastallized, or type-locked targets', () => {
+    const team = createTeamDraft(9);
+    const calculateSoak = (
+      defender: typeof team.defender,
+      field = createBattleFieldDraft(9),
+    ) =>
+      buildBattlePlanResults({
+        generation: 9,
+        ...team,
+        defender,
+        field,
+        actions: [
+          {
+            id: 'soak',
+            actor: 'attacker',
+            type: 'move',
+            move: {
+              name: 'Soak',
+              isCrit: false,
+              hits: 1,
+              isStellarFirstUse: false,
+              timesUsed: 1,
+            },
+          },
+        ],
+      })[0];
+    const protectedResult = calculateSoak(team.defender, {
+      ...createBattleFieldDraft(9),
+      defenderSide: {
+        ...createBattleFieldDraft(9).defenderSide,
+        isProtected: true,
+      },
+    });
+    const teraResult = calculateSoak({
+      ...team.defender,
+      isTerastallized: true,
+      teratype: 'Grass',
+    });
+    const abilityResult = calculateSoak({
+      ...team.defender,
+      ability: 'Multitype',
+    });
+
+    expect(protectedResult.itemEvents.join(' ')).toContain('Soak failed');
+    expect(teraResult.itemEvents.join(' ')).toContain('Soak failed');
+    expect(abilityResult.itemEvents.join(' ')).toContain('Soak failed');
+  });
+
   it('applies guaranteed stat drops from damaging moves', () => {
     const team = createTeamDraft(9);
     const field = createBattleFieldDraft(9);
