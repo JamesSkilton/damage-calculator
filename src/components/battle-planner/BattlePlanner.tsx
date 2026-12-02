@@ -9,8 +9,10 @@ import type {
   BattlePlanRosterEntry,
   BattlePlanResidual,
   BattlePlanStateAction,
+  BattlePlanPartyState,
+  BattlePlanStepResult,
 } from 'domain/index';
-import { buildBattlePlanResults } from 'adapters/battlePlan';
+import { healBattlePlanParty, simulateBattlePlan } from 'adapters/battlePlan';
 import {
   buildBattleCalcBreakdowns,
   type BattleCalcBreakdown,
@@ -48,6 +50,11 @@ import PokemonSprite from '../shared/PokemonSprite';
 import HeldItemOverlay from '../shared/HeldItemOverlay';
 import './BattlePlanner.scss';
 
+export type PreviousFight = {
+  name: string;
+  results: readonly BattlePlanStepResult[];
+};
+
 type BattlePlannerProps = {
   generation: BattleCombatant['generation'];
   attacker: BattleCombatant;
@@ -64,6 +71,21 @@ type BattlePlannerProps = {
   onActionsChange: Dispatch<SetStateAction<BattlePlanAction[]>>;
   onAttackerRosterSelectionChange?: (pokemonId: string) => void;
   onAutoPlanPartyChange?: (pokemonIds: readonly string[]) => string | undefined;
+  initialPartyState?: BattlePlanPartyState;
+  lockAttackerLead?: boolean;
+  originalAttackerLeadId?: string;
+  onStartingAttackerChange?: (pokemonId: string) => void;
+  currentFightName?: string;
+  nextFightName?: string;
+  previousFights?: readonly PreviousFight[];
+  onContinueFight?: (continuation: {
+    healed: boolean;
+    leadId: string;
+    roster: readonly BattlePlanRosterEntry[];
+    partyState: BattlePlanPartyState;
+    results: readonly BattlePlanStepResult[];
+  }) => void;
+  onStartNewSequence?: () => void;
   onBack: () => void;
 };
 
@@ -267,6 +289,15 @@ export default function BattlePlanner({
   onActionsChange,
   onAttackerRosterSelectionChange,
   onAutoPlanPartyChange,
+  initialPartyState,
+  lockAttackerLead = false,
+  originalAttackerLeadId,
+  onStartingAttackerChange,
+  currentFightName,
+  nextFightName,
+  previousFights = [],
+  onContinueFight,
+  onStartNewSequence,
   onBack,
 }: BattlePlannerProps) {
   const aiProfile = useActiveAiProfile();
@@ -276,6 +307,8 @@ export default function BattlePlanner({
     notes: readonly string[];
   }>();
   const [autoPlanSafety, setAutoPlanSafety] = useState<AutoPlanSafety>('any');
+  const [healingBreak, setHealingBreak] = useState(false);
+  const [continuationError, setContinuationError] = useState<string>();
   const [attackerItemOverrides, setAttackerItemOverrides] = useState<
     Record<string, string>
   >({});
@@ -326,9 +359,9 @@ export default function BattlePlanner({
       ? attacker
       : { ...attacker, item: item || undefined };
   }, [activeStartingIds.attacker, attacker, attackerItemOverrides]);
-  const results = useMemo(
+  const simulation = useMemo(
     () =>
-      buildBattlePlanResults({
+      simulateBattlePlan({
         generation,
         attacker: effectiveAttacker,
         defender,
@@ -338,6 +371,7 @@ export default function BattlePlanner({
         defenderRoster,
         attackerRosterId: activeStartingIds.attacker,
         defenderRosterId: activeStartingIds.defender,
+        initialPartyState,
       }),
     [
       actions,
@@ -349,8 +383,18 @@ export default function BattlePlanner({
       defenderRoster,
       activeStartingIds.attacker,
       activeStartingIds.defender,
+      initialPartyState,
     ],
   );
+  const results = simulation.results;
+  const startingState = initialPartyState?.[activeStartingIds.attacker];
+  const startingLeadFainted =
+    startingState?.maxHp !== undefined && startingState.hp.max === 0;
+  const originalLeadState =
+    initialPartyState?.[originalAttackerLeadId ?? attackerRosterId];
+  const originalLeadFainted =
+    originalLeadState?.maxHp !== undefined && originalLeadState.hp.max === 0;
+  const fixedLead = lockAttackerLead && !originalLeadFainted;
 
   // Field and status in effect before the given step, including any "Set state" corrections.
   const fieldBefore = (index: number): BattleField =>
@@ -363,12 +407,30 @@ export default function BattlePlanner({
     const combatant = entry?.combatant ?? fallback;
     const statuses = results[index - 1]?.statuses;
     const boosts = results[index - 1]?.boosts;
+    const carried =
+      entry &&
+      attackerRosterWithItems.some((candidate) => candidate.id === entry.id)
+        ? initialPartyState?.[entry.id]
+        : undefined;
     const next =
       entry && statuses && entry.id in statuses
         ? { ...combatant, status: statuses[entry.id] }
-        : combatant;
+        : carried
+          ? {
+              ...combatant,
+              status: carried.status,
+              currentHp:
+                carried.maxHp === undefined
+                  ? combatant.currentHp
+                  : carried.hp.max,
+              boosts: { hp: 0, atk: 0, def: 0, spa: 0, spd: 0, spe: 0 },
+              abilityOn:
+                combatant.ability === 'Unburden' ? false : combatant.abilityOn,
+            }
+          : combatant;
     const held =
-      entry && results[index - 1]?.items[entry.id] === 'consumed'
+      entry &&
+      (results[index - 1]?.items[entry.id] ?? carried?.itemState) === 'consumed'
         ? { ...next, item: undefined }
         : next;
     const unburden =
@@ -527,9 +589,10 @@ export default function BattlePlanner({
   ): BattleStatusName | undefined => {
     const entry = getActiveRosterEntry(actor, index);
     const statuses = results[index - 1]?.statuses;
-    return entry && statuses && entry.id in statuses
-      ? statuses[entry.id]
-      : entry?.combatant.status;
+    if (entry && statuses && entry.id in statuses) return statuses[entry.id];
+    const carried =
+      actor === 'attacker' && entry ? initialPartyState?.[entry.id] : undefined;
+    return carried ? carried.status : entry?.combatant.status;
   };
 
   const statusLabel = (status: BattleStatusName | undefined): string =>
@@ -628,6 +691,8 @@ export default function BattlePlanner({
       attackerRosterId: activeStartingIds.attacker,
       defenderRosterId: activeStartingIds.defender,
       useRunAndBunAi: aiProfile === 'run-and-bun',
+      initialPartyState,
+      lockStartingAttacker: fixedLead,
       safety: autoPlanSafety,
       availableItems: inventory,
     });
@@ -649,7 +714,14 @@ export default function BattlePlanner({
         ),
       ]),
     ];
-    const partyError = onAutoPlanPartyChange?.(partyIds);
+    const carriedPartyIds = initialPartyState
+      ? attackerRosterWithItems
+          .filter((entry) => entry.source === 'party')
+          .map((entry) => entry.id)
+      : [];
+    const partyError = onAutoPlanPartyChange?.([
+      ...new Set([...carriedPartyIds, ...partyIds]),
+    ]);
     if (partyError) {
       setAutoPlanSummary({
         headline: 'Party not updated.',
@@ -658,7 +730,7 @@ export default function BattlePlanner({
       return;
     }
 
-    applyItemChanges(plan.itemChanges);
+    if (!initialPartyState) applyItemChanges(plan.itemChanges);
     onActionsChange(plan.actions);
     const lead = plan.startingAttackerId;
     if (lead && lead !== activeStartingIds.attacker) {
@@ -667,6 +739,7 @@ export default function BattlePlanner({
         attacker: { id: lead, basis: attackerRosterId },
       }));
       onAttackerRosterSelectionChange?.(lead);
+      onStartingAttackerChange?.(lead);
     }
     setAutoPlanSummary({
       headline: describeOutcome(plan),
@@ -825,12 +898,17 @@ export default function BattlePlanner({
 
   // Defender Pokémon that a guaranteed KO has already knocked out before this step.
   const getFaintedIds = (index: number): Set<string> => {
-    const fainted = new Set<string>();
+    const fainted = new Set(
+      Object.entries(initialPartyState ?? {})
+        .filter(([, state]) => state.maxHp !== undefined && state.hp.max === 0)
+        .map(([id]) => id),
+    );
     for (let step = 0; step < index; step++) {
       const result = results[step];
-      if (result?.action.type === 'state' && result.action.hp === 0) {
+      if (result?.action.type === 'state' && result.action.hp !== undefined) {
         const entry = getActiveRosterEntry(result.action.actor, step);
-        if (entry) fainted.add(entry.id);
+        if (entry && result.action.hp === 0) fainted.add(entry.id);
+        else if (entry) fainted.delete(entry.id);
         continue;
       }
       if (!result?.isKo || result.error) continue;
@@ -1017,7 +1095,12 @@ export default function BattlePlanner({
     index: number,
   ): SwitchPokemonOption[] => {
     const activeId = getActiveRosterEntry(actor, index)?.id;
-    return getRosterOptions(actor).filter((entry) => entry.name !== activeId);
+    const fainted = getFaintedIds(index);
+    return getRosterOptions(actor).filter(
+      (entry) =>
+        entry.name !== activeId &&
+        (!initialPartyState || !fainted.has(entry.name)),
+    );
   };
 
   const getRosterOptions = (actor: BattlePlanActor): SwitchPokemonOption[] =>
@@ -1074,39 +1157,56 @@ export default function BattlePlanner({
                   {side === 'attacker' ? 'Attacker' : 'Defender'} starting
                   Pokémon
                 </span>
-                <SearchableTypePicker
-                  value={activeStartingIds[side]}
-                  options={getRosterOptions(side)}
-                  onSelect={(id) => {
-                    setStartingPokemonIds((current) => ({
-                      ...current,
-                      [side]: {
-                        id,
-                        basis:
-                          side === 'attacker'
-                            ? attackerRosterId
-                            : defenderRosterId,
-                      },
-                    }));
-                    if (side === 'attacker') {
-                      onAttackerRosterSelectionChange?.(id);
-                    }
-                  }}
-                  ariaLabel={`${side === 'attacker' ? 'Attacker' : 'Defender'} starting Pokémon`}
-                  placeholder="— Select Pokémon —"
-                  filterOptions={filterSwitchPokemonOptions}
-                  getTypes={(option) => option.types}
-                  getDisplayName={(option) => option.displayName}
-                  renderLeading={(option) => (
-                    <PokemonSprite
-                      className="battle-plan-switch-sprite"
-                      name={option.species}
-                      alt=""
-                    />
-                  )}
-                  getGroup={(option) => option.group}
-                  emptyMessage="No Pokémon found"
-                />
+                {side === 'attacker' && fixedLead ? (
+                  <span className="text-body">
+                    {
+                      attackerRosterWithItems.find(
+                        (entry) => entry.id === activeStartingIds.attacker,
+                      )?.label
+                    }{' '}
+                    (same lead)
+                  </span>
+                ) : (
+                  <SearchableTypePicker
+                    value={activeStartingIds[side]}
+                    options={getRosterOptions(side)}
+                    onSelect={(id) => {
+                      setStartingPokemonIds((current) => ({
+                        ...current,
+                        [side]: {
+                          id,
+                          basis:
+                            side === 'attacker'
+                              ? attackerRosterId
+                              : defenderRosterId,
+                        },
+                      }));
+                      if (side === 'attacker') {
+                        onAttackerRosterSelectionChange?.(id);
+                        onStartingAttackerChange?.(id);
+                      }
+                    }}
+                    ariaLabel={`${side === 'attacker' ? 'Attacker' : 'Defender'} starting Pokémon`}
+                    placeholder="— Select Pokémon —"
+                    filterOptions={filterSwitchPokemonOptions}
+                    getTypes={(option) => option.types}
+                    getDisplayName={(option) => option.displayName}
+                    renderLeading={(option) => (
+                      <PokemonSprite
+                        className="battle-plan-switch-sprite"
+                        name={option.species}
+                        alt=""
+                      />
+                    )}
+                    getGroup={(option) => option.group}
+                    isOptionDisabled={(option) => {
+                      if (side !== 'attacker') return false;
+                      const state = initialPartyState?.[option.name];
+                      return state?.maxHp !== undefined && state.hp.max === 0;
+                    }}
+                    emptyMessage="No Pokémon found"
+                  />
+                )}
               </label>
             ))}
           </div>
@@ -1135,13 +1235,18 @@ export default function BattlePlanner({
             type="button"
             className="btn btn-sm btn-primary text-nowrap"
             onClick={runFullAutoPlan}
-            title="Replace the plan with a line for the whole battle, including switches"
+            title={
+              initialPartyState
+                ? 'Plan with the carried party condition and held items.'
+                : 'Replace the plan with a line for the whole battle, including switches'
+            }
           >
             Auto plan battle
           </button>
           <button
             type="button"
             className="btn btn-sm btn-success text-nowrap"
+            disabled={startingLeadFainted}
             onClick={() => {
               // Adds the whole turn: the faster side first, then the other, then closes the turn.
               const lastEndTurn = actions
@@ -1190,6 +1295,7 @@ export default function BattlePlanner({
           <button
             type="button"
             className="btn btn-sm btn-outline-success text-nowrap"
+            disabled={startingLeadFainted}
             onClick={() =>
               onActionsChange((current) => [
                 ...current,
@@ -1213,6 +1319,148 @@ export default function BattlePlanner({
         </div>
       </div>
 
+      {initialPartyState && (
+        <p className="small text-body-secondary mb-0">
+          Party condition is carried from the previous fight. The same lead
+          stays active until it faints or you start a new plan. Auto plans use
+          the carried HP, status, and held-item condition.
+        </p>
+      )}
+      {startingLeadFainted && (
+        <p role="alert" className="text-danger mb-0">
+          The previous lead fainted. Choose an available starting Pokémon.
+        </p>
+      )}
+      {originalLeadFainted && !startingLeadFainted && (
+        <p className="small text-body-secondary mb-0">
+          The previous lead fainted. Choose an available replacement.
+        </p>
+      )}
+      {((onContinueFight && nextFightName) || previousFights.length > 0) && (
+        <section
+          aria-label="Continue to another fight"
+          className="border-bottom pb-3"
+        >
+          <h3 className="h6">
+            {nextFightName ? 'Continue to another fight' : 'Fight sequence'}
+          </h3>
+          {currentFightName && (
+            <p className="small mb-2">Current fight: {currentFightName}</p>
+          )}
+          {previousFights.length > 0 && (
+            <details className="mb-2">
+              <summary>Previous fights ({previousFights.length})</summary>
+              <ol className="small mb-1">
+                {previousFights.map((fight, index) => (
+                  <li key={`${fight.name}-${index}`}>
+                    <details>
+                      <summary>{fight.name}</summary>
+                      <ol>
+                        {fight.results.map((result) => (
+                          <li key={result.action.id}>
+                            {result.action.type === 'move'
+                              ? `${result.activePokemonLabel ?? result.action.actor}: ${result.action.move.name || 'no move'}`
+                              : result.action.type === 'switch'
+                                ? `${result.action.actor} switched to ${result.activePokemonLabel ?? result.action.targetPokemonId}`
+                                : result.action.type === 'end-turn'
+                                  ? 'End of turn'
+                                  : `${result.action.actor}: state adjusted`}
+                            {' — '}your HP {formatHpRange(result.attackerHp)},
+                            opponent HP {formatHpRange(result.defenderHp)}
+                          </li>
+                        ))}
+                      </ol>
+                    </details>
+                  </li>
+                ))}
+              </ol>
+              <p className="small text-body-secondary mb-1">
+                Previous fights are read-only snapshots. This sequence is not
+                saved if you leave or reload the calculator.
+              </p>
+              {onStartNewSequence && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-outline-secondary"
+                  onClick={onStartNewSequence}
+                >
+                  Start a new plan
+                </button>
+              )}
+            </details>
+          )}
+          {onContinueFight && nextFightName && (
+            <>
+              <div className="d-flex flex-wrap align-items-end gap-2">
+                <p className="small mb-0">
+                  Next fight in order: {nextFightName}
+                </p>
+                <label className="form-check">
+                  <input
+                    className="form-check-input"
+                    type="checkbox"
+                    checked={healingBreak}
+                    onChange={(event) => setHealingBreak(event.target.checked)}
+                  />
+                  <span className="form-check-label">
+                    Healing break before next fight
+                  </span>
+                </label>
+                <button
+                  type="button"
+                  className={`btn btn-sm ${
+                    actions.length === 0 ? 'btn-primary' : 'btn-outline-primary'
+                  }`}
+                  disabled={
+                    actions.length > 0 &&
+                    (startingLeadFainted ||
+                      results.some((result) => Boolean(result.error)))
+                  }
+                  onClick={() => {
+                    try {
+                      const partyState = healingBreak
+                        ? healBattlePlanParty(
+                            generation,
+                            field,
+                            attackerRosterWithItems,
+                            simulation.partyState,
+                          )
+                        : simulation.partyState;
+                      setContinuationError(undefined);
+                      onContinueFight({
+                        healed: healingBreak,
+                        leadId: activeStartingIds.attacker,
+                        roster: attackerRosterWithItems,
+                        partyState,
+                        results,
+                      });
+                    } catch (error) {
+                      setContinuationError(
+                        error instanceof Error ? error.message : String(error),
+                      );
+                    }
+                  }}
+                >
+                  {actions.length === 0
+                    ? 'Plan next fight'
+                    : 'Continue to next fight'}
+                </button>
+              </div>
+              <p className="small text-body-secondary mt-2 mb-0">
+                Without a break, HP, status and consumed items carry over. A
+                healing break restores living Pokémon and held items, but does
+                not revive fainted Pokémon.
+              </p>
+              {continuationError && (
+                <p role="alert" className="text-danger mb-0">
+                  {continuationError}
+                </p>
+              )}
+            </>
+          )}
+        </section>
+      )}
+
       {autoPlanSummary && (
         <div className="mb-3" role="status">
           <p className="fw-semibold mb-1">{autoPlanSummary.headline}</p>
@@ -1233,6 +1481,9 @@ export default function BattlePlanner({
             <tr className="small text-secondary">
               <th scope="col">Pokémon</th>
               <th scope="col">Held item</th>
+              {initialPartyState && (
+                <th scope="col">Condition after this plan</th>
+              )}
             </tr>
           </thead>
           <tbody>
@@ -1248,6 +1499,7 @@ export default function BattlePlanner({
                   (original) => original.id === entry.id,
                 )?.combatant.item;
                 const held = entry.combatant.item;
+                const state = simulation.partyState[entry.id];
                 return (
                   <tr key={entry.id}>
                     <th scope="row" className="fw-semibold">
@@ -1278,7 +1530,18 @@ export default function BattlePlanner({
                       ) : (
                         held || <span className="text-secondary">No item</span>
                       )}
+                      {state?.itemState === 'consumed' && ' (consumed)'}
+                      {state?.itemState === 'maybe-consumed' &&
+                        ' (possibly consumed)'}
                     </td>
+                    {initialPartyState && (
+                      <td>
+                        {state?.maxHp === undefined
+                          ? 'HP not calculated'
+                          : `${formatHpRange(state.hp)} / ${state.maxHp} HP`}
+                        {state?.status ? ` · ${statusLabel(state.status)}` : ''}
+                      </td>
+                    )}
                   </tr>
                 );
               })}
@@ -1805,9 +2068,7 @@ export default function BattlePlanner({
                       index,
                     )?.id;
                     const targetId =
-                      getActorRoster(action.actor).find(
-                        (entry) => entry.id !== activeId,
-                      )?.id ??
+                      getSwitchOptions(action.actor, index)[0]?.name ??
                       activeId ??
                       '';
                     updateAction(action.id, {
@@ -1849,7 +2110,15 @@ export default function BattlePlanner({
                       ? `No move (${statusLabel(plannerStatusOf(action.actor, index))})`
                       : 'No move'}
                 </option>
-                <option value="switch">Switch</option>
+                <option
+                  value="switch"
+                  disabled={
+                    Boolean(initialPartyState) &&
+                    getSwitchOptions(action.actor, index).length === 0
+                  }
+                >
+                  Switch
+                </option>
               </select>
             </label>
           </div>

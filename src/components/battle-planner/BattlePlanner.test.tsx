@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 
-import { useState } from 'react';
+import { useState, type ComponentProps } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import { buildBattlePlanResults } from 'adapters/battlePlan';
@@ -281,6 +281,288 @@ describe('battle planner turn summary', () => {
         screen.getAllByLabelText('Actor')[0].querySelectorAll('option'),
       ).map((option) => option.textContent),
     ).toContain('Attacker: Reserve');
+    unmount();
+  });
+
+  it('can open the next fight without actions in the current fight', () => {
+    const onContinue =
+      vi.fn<
+        NonNullable<ComponentProps<typeof BattlePlanner>['onContinueFight']>
+      >();
+    const { unmount } = render(
+      <BattlePlanner
+        {...base}
+        availableMoves={[]}
+        attackerMoves={[move]}
+        defenderMoves={[]}
+        actions={[]}
+        onActionsChange={() => {}}
+        onBack={() => {}}
+        nextFightName="Next trainer"
+        onContinueFight={onContinue}
+      />,
+    );
+
+    const planNextFight = screen.getByRole('button', {
+      name: 'Plan next fight',
+    });
+    expect(planNextFight).toBeEnabled();
+    fireEvent.click(planNextFight);
+
+    expect(onContinue).toHaveBeenCalledOnce();
+    expect(onContinue.mock.calls[0][0].results).toEqual([]);
+    unmount();
+  });
+
+  it('allows auto planning with carried party condition', () => {
+    const { unmount } = render(
+      <BattlePlanner
+        {...base}
+        initialPartyState={{
+          attacker: {
+            hp: { min: 20, max: 20 },
+            maxHp: 31,
+            item: attacker.item,
+            itemState: 'held',
+          },
+        }}
+        availableMoves={[]}
+        attackerMoves={[move]}
+        defenderMoves={[]}
+        actions={[]}
+        onActionsChange={() => {}}
+        onBack={() => {}}
+      />,
+    );
+
+    expect(
+      screen.getByRole('button', { name: 'Auto plan battle' }),
+    ).toBeEnabled();
+    unmount();
+  });
+
+  it('continues with the original lead and the party state after a switch', () => {
+    const roster = [
+      ...attackerRoster,
+      {
+        id: 'reserve',
+        label: 'Reserve',
+        source: 'party',
+        combatant: { ...attacker, name: 'Reserve' },
+        moves: [move],
+      },
+    ];
+    const onContinue =
+      vi.fn<
+        NonNullable<ComponentProps<typeof BattlePlanner>['onContinueFight']>
+      >();
+    const actions: BattlePlanAction[] = [
+      { id: 'state', actor: 'attacker', type: 'state', hp: 10, status: 'brn' },
+      {
+        id: 'switch',
+        actor: 'attacker',
+        type: 'switch',
+        targetPokemonId: 'reserve',
+      },
+    ];
+    const { unmount } = render(
+      <BattlePlanner
+        {...base}
+        attackerRoster={roster}
+        availableMoves={[]}
+        attackerMoves={[move]}
+        defenderMoves={[]}
+        actions={actions}
+        onActionsChange={() => {}}
+        onBack={() => {}}
+        nextFightName="Next trainer"
+        onContinueFight={onContinue}
+      />,
+    );
+    expect(
+      screen.getByText('Next fight in order: Next trainer'),
+    ).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Continue to next fight' }),
+    );
+    expect(onContinue).toHaveBeenCalledOnce();
+    const continuation = onContinue.mock.calls[0][0];
+    expect(continuation.leadId).toBe('attacker');
+    expect(continuation.healed).toBe(false);
+    expect(continuation.partyState.attacker).toMatchObject({
+      hp: { min: 10, max: 10 },
+      status: 'brn',
+    });
+    unmount();
+
+    const next = render(
+      <BattlePlanner
+        {...base}
+        attackerRoster={continuation.roster}
+        attackerRosterId={continuation.leadId}
+        initialPartyState={continuation.partyState}
+        lockAttackerLead
+        availableMoves={[]}
+        attackerMoves={[move]}
+        defenderMoves={[]}
+        actions={[]}
+        onActionsChange={() => {}}
+        onBack={() => {}}
+      />,
+    );
+    expect(
+      screen.queryByRole('textbox', { name: 'Attacker starting Pokémon' }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Auto plan battle' }),
+    ).toBeEnabled();
+    next.unmount();
+  });
+
+  it('requires an available replacement when the carried lead fainted', () => {
+    const onStartingAttackerChange = vi.fn();
+    const { unmount } = render(
+      <BattlePlanner
+        {...base}
+        attackerRoster={[
+          ...attackerRoster,
+          {
+            id: 'reserve',
+            label: 'Reserve',
+            source: 'party',
+            combatant: attacker,
+            moves: [move],
+          },
+        ]}
+        initialPartyState={{
+          attacker: { hp: { min: 0, max: 0 }, maxHp: 31, itemState: 'held' },
+          reserve: { hp: { min: 31, max: 31 }, maxHp: 31, itemState: 'held' },
+        }}
+        lockAttackerLead
+        onStartingAttackerChange={onStartingAttackerChange}
+        availableMoves={[]}
+        attackerMoves={[move]}
+        defenderMoves={[]}
+        actions={[]}
+        onActionsChange={() => {}}
+        onBack={() => {}}
+      />,
+    );
+    expect(screen.getByRole('alert')).toHaveTextContent('Choose an available');
+    expect(screen.getByRole('button', { name: '+ Add action' })).toBeDisabled();
+    fireEvent.focus(
+      screen.getByRole('textbox', { name: 'Attacker starting Pokémon' }),
+    );
+    fireEvent.click(
+      within(
+        screen.getByRole('listbox', {
+          name: 'Attacker starting Pokémon options',
+        }),
+      ).getByRole('option', { name: /Reserve/ }),
+    );
+    expect(onStartingAttackerChange).toHaveBeenCalledWith('reserve');
+    expect(screen.getByRole('button', { name: '+ Add action' })).toBeEnabled();
+    unmount();
+  });
+
+  it('keeps the carried lead locked while it may still be alive', () => {
+    const { unmount } = render(
+      <BattlePlanner
+        {...base}
+        initialPartyState={{
+          attacker: {
+            hp: { min: 0, max: 1 },
+            maxHp: 31,
+            itemState: 'held',
+          },
+        }}
+        lockAttackerLead
+        originalAttackerLeadId="attacker"
+        availableMoves={[]}
+        attackerMoves={[move]}
+        defenderMoves={[]}
+        actions={[]}
+        onActionsChange={() => {}}
+        onBack={() => {}}
+      />,
+    );
+
+    expect(
+      screen.queryByRole('textbox', { name: 'Attacker starting Pokémon' }),
+    ).not.toBeInTheDocument();
+    unmount();
+  });
+
+  it('applies a healing break before continuing', () => {
+    const onContinue =
+      vi.fn<
+        NonNullable<ComponentProps<typeof BattlePlanner>['onContinueFight']>
+      >();
+    const { unmount } = render(
+      <BattlePlanner
+        {...base}
+        availableMoves={[]}
+        attackerMoves={[move]}
+        defenderMoves={[]}
+        actions={[
+          {
+            id: 'state',
+            actor: 'attacker',
+            type: 'state',
+            hp: 10,
+            status: 'brn',
+          },
+        ]}
+        onActionsChange={() => {}}
+        onBack={() => {}}
+        nextFightName="Next trainer"
+        onContinueFight={onContinue}
+      />,
+    );
+    fireEvent.click(screen.getByLabelText('Healing break before next fight'));
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Continue to next fight' }),
+    );
+    const continuation = onContinue.mock.calls[0][0];
+    expect(continuation.healed).toBe(true);
+    expect(continuation.partyState.attacker.status).toBeUndefined();
+    expect(continuation.partyState.attacker.hp.min).toBeGreaterThan(10);
+    expect(continuation.partyState.attacker.hp.min).toBe(
+      continuation.partyState.attacker.maxHp,
+    );
+    unmount();
+  });
+
+  it('shows a carried status on the first action of the next fight', () => {
+    const { unmount } = render(
+      <BattlePlanner
+        {...base}
+        initialPartyState={{
+          attacker: {
+            hp: { min: 20, max: 20 },
+            maxHp: 31,
+            status: 'par',
+            itemState: 'held',
+          },
+        }}
+        availableMoves={[]}
+        attackerMoves={[move]}
+        defenderMoves={[]}
+        actions={[
+          {
+            id: 'skip',
+            actor: 'attacker',
+            type: 'move',
+            move: { ...move, skipped: true },
+          },
+        ]}
+        onActionsChange={() => {}}
+        onBack={() => {}}
+      />,
+    );
+    expect(
+      screen.getByRole('option', { name: 'No move (Paralyzed)' }),
+    ).toBeInTheDocument();
     unmount();
   });
 });

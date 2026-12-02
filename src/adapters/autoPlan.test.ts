@@ -212,6 +212,89 @@ describe('buildAutoPlan', () => {
 
     expect([undefined, 'Leftovers']).toContain(plan.attackerItem);
   });
+
+  it('considers owned healing berries and excludes items without stock', () => {
+    const input = createInput(['Tackle'], ['Tackle'], {
+      species: 'Magikarp',
+      types: ['Water'],
+      ability: 'Swift Swim',
+      level: 10,
+      item: undefined,
+    });
+    const attacker = {
+      ...input.attacker,
+      item: undefined,
+      level: 10,
+      currentHp: 10,
+    };
+    const plan = (quantity: number) =>
+      buildFullAutoPlan({
+        generation: 9,
+        field: input.field,
+        attackerRoster: [{ ...input.attackerRoster[0], combatant: attacker }],
+        defenderRoster: input.defenderRoster,
+        attackerRosterId: 'a',
+        defenderRosterId: 'd',
+        useRunAndBunAi: false,
+        availableItems: [{ name: 'oran berry', quantity }],
+      });
+
+    expect(plan(1).itemChanges).toEqual({ a: 'Oran Berry' });
+    expect(plan(0).itemChanges).toEqual({});
+    expect(
+      buildAutoPlan({
+        ...input,
+        attacker,
+        attackerRoster: [{ ...input.attackerRoster[0], combatant: attacker }],
+        availableItems: [{ name: 'Oran Berry', quantity: 1 }],
+      }).attackerItem,
+    ).toBe('Oran Berry');
+    const sharedStock = buildFullAutoPlan({
+      generation: 9,
+      field: input.field,
+      attackerRoster: [
+        { ...input.attackerRoster[0], combatant: attacker },
+        { ...input.attackerRoster[0], id: 'b', combatant: attacker },
+      ],
+      defenderRoster: input.defenderRoster,
+      attackerRosterId: 'a',
+      defenderRosterId: 'd',
+      useRunAndBunAi: false,
+      availableItems: [{ name: 'Oran Berry', quantity: 1 }],
+    });
+    expect(Object.values(sharedStock.itemChanges)).toEqual(['Oran Berry']);
+  });
+
+  it('considers owned passive items outside the generic shortlist', () => {
+    const input = createInput(['Tackle'], ['Tackle'], {
+      species: 'Magikarp',
+      types: ['Water'],
+      ability: 'Swift Swim',
+      level: 10,
+      item: undefined,
+    });
+    const attacker = {
+      ...input.attacker,
+      species: 'Bulbasaur',
+      types: ['Grass', 'Poison'] as const,
+      ability: 'Overgrow',
+      item: undefined,
+      level: 10,
+      currentHp: 20,
+    };
+    const plan = buildFullAutoPlan({
+      generation: 9,
+      field: input.field,
+      attackerRoster: [{ ...input.attackerRoster[0], combatant: attacker }],
+      defenderRoster: input.defenderRoster,
+      attackerRosterId: 'a',
+      defenderRosterId: 'd',
+      useRunAndBunAi: false,
+      availableItems: [{ name: 'Black Sludge', quantity: 1 }],
+    });
+
+    expect(plan.itemChanges).toEqual({ a: 'Black Sludge' });
+  });
 });
 
 describe('buildFullAutoPlan', () => {
@@ -239,6 +322,118 @@ describe('buildFullAutoPlan', () => {
     expect(
       plan.actions.some(
         (action) => action.type === 'switch' && action.actor === 'attacker',
+      ),
+    ).toBe(false);
+  });
+
+  it('uses carried party condition and keeps a living lead', () => {
+    const weak = createInput(['Thunderbolt'], ['Tackle'], {
+      species: 'Magikarp',
+      types: ['Water'],
+      ability: 'Swift Swim',
+    });
+    const strong = createInput(['Thunderbolt'], ['Tackle']);
+    const attackerRoster = [
+      weak.attackerRoster[0],
+      { ...strong.attackerRoster[0], id: 'b' },
+    ];
+    const initialPartyState = {
+      a: {
+        hp: { min: 20, max: 20 },
+        item: weak.attacker.item,
+        itemState: 'held' as const,
+      },
+      b: {
+        hp: { min: 30, max: 30 },
+        item: strong.attacker.item,
+        itemState: 'held' as const,
+      },
+    };
+    const plan = buildFullAutoPlan({
+      generation: 9,
+      field: weak.field,
+      attackerRoster,
+      defenderRoster: weak.defenderRoster,
+      attackerRosterId: 'a',
+      defenderRosterId: 'd',
+      initialPartyState,
+      lockStartingAttacker: true,
+      useRunAndBunAi: false,
+    });
+
+    expect(plan.startingAttackerId).toBe('a');
+    expect(plan.itemChanges).toEqual({});
+    expect(plan.actions.length).toBeGreaterThan(0);
+    const results = buildBattlePlanResults({
+      generation: 9,
+      attacker: weak.attacker,
+      defender: weak.defender,
+      field: weak.field,
+      actions: plan.actions,
+      attackerRoster,
+      defenderRoster: weak.defenderRoster,
+      attackerRosterId: 'a',
+      defenderRosterId: 'd',
+      initialPartyState,
+    });
+    expect(results[0].attackerHp.max).toBeLessThanOrEqual(20);
+  });
+
+  it('uses box Pokémon only when the carried party has room', () => {
+    const weak = createInput(['Tackle'], ['Tackle'], {
+      species: 'Magikarp',
+      types: ['Water'],
+      ability: 'Swift Swim',
+    });
+    const strong = createInput(['Thunderbolt'], ['Tackle']);
+    const planWithPartySize = (partySize: number) => {
+      const party = Array.from({ length: partySize }, (_, index) => ({
+        ...weak.attackerRoster[0],
+        id: `party-${index}`,
+        source: 'party',
+      }));
+      const attackerRoster = [
+        ...party,
+        { ...strong.attackerRoster[0], id: 'box', source: 'box' },
+      ];
+      const initialPartyState = Object.fromEntries(
+        party.map((entry) => [
+          entry.id,
+          {
+            hp: { min: 31, max: 31 },
+            maxHp: 31,
+            item: weak.attacker.item,
+            itemState: 'held' as const,
+          },
+        ]),
+      );
+      return buildFullAutoPlan({
+        generation: 9,
+        field: weak.field,
+        attackerRoster,
+        defenderRoster: weak.defenderRoster,
+        attackerRosterId: 'party-0',
+        defenderRosterId: 'd',
+        initialPartyState,
+        lockStartingAttacker: true,
+        useRunAndBunAi: false,
+      });
+    };
+
+    expect(
+      planWithPartySize(5).actions.some(
+        (action) =>
+          action.type === 'switch' &&
+          action.actor === 'attacker' &&
+          action.targetPokemonId === 'box',
+      ),
+    ).toBe(true);
+    expect(
+      planWithPartySize(6).actions.some(
+        (action) =>
+          action.type === 'switch' &&
+          action.actor === 'attacker' &&
+          action.targetPokemonId === 'box',
       ),
     ).toBe(false);
   });
