@@ -1,7 +1,10 @@
 import type { BattleGeneration, BattleMove } from 'domain/index';
 import { toLegacyId, type LegacyGeneration } from 'adapters/legacyShared';
-import { SPECIAL_TYPES } from 'adapters/legacyMove.constants';
-import { getMoveData, resolveMoveData } from 'adapters/legacyMove.resolve';
+import { SPECIAL_TYPES } from 'adapters/legacyMove/legacyMove.constants';
+import {
+  getMoveData,
+  resolveMoveData,
+} from 'adapters/legacyMove/legacyMove.resolve';
 import type {
   LegacyMoveData,
   LegacyMoveInput,

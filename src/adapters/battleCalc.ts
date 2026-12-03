@@ -7,20 +7,23 @@ import type {
 import { normalizeCalcResult } from 'adapters/calcResult';
 import { calculateBattleRuntime } from 'calc-runtime';
 import type { Result as CoreResult } from 'calc-runtime/core/result';
-import { computeBattleCalcDetails } from './battleCalc.details';
-import { createRuntimeMove, formatMoveLabel } from './battleCalc.move';
+import { computeBattleCalcDetails } from './battleCalc/battleCalc.details';
+import {
+  createRuntimeMove,
+  formatMoveLabel,
+} from './battleCalc/battleCalc.move';
 import type {
   BattleCalcBreakdown,
   BattleCalcDetails,
   BattleCalcMoveInput,
-} from './battleCalc.types';
+} from './battleCalc/battleCalc.types';
 
 export type {
   BattleCalcBreakdown,
   BattleCalcDetails,
   BattleCalcKoBreakdownEntry,
   BattleCalcMoveInput,
-} from './battleCalc.types';
+} from './battleCalc/battleCalc.types';
 
 function createBattleCalcBreakdown(
   slotIndex: number,

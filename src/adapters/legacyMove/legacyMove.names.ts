@@ -1,5 +1,8 @@
 import type { BattleTypeName } from 'domain/index';
-import { MAXMOVES_TYPING, ZMOVES_TYPING } from 'adapters/legacyMove.constants';
+import {
+  MAXMOVES_TYPING,
+  ZMOVES_TYPING,
+} from 'adapters/legacyMove/legacyMove.constants';
 
 export function getZMoveName(
   moveName: string,

@@ -1,0 +1,137 @@
+import type {
+  BattlePlanAction,
+  BattlePlanStepResult,
+  BattlePlanRosterEntry,
+} from 'domain/battlePlan';
+import type {
+  AutoPlanDecisionTraceEntry,
+  FullAutoPlanInput,
+} from './autoPlan.types';
+import type { BattleState } from './autoPlanState';
+
+export function accuracyNotes(actions: readonly BattlePlanAction[]): string[] {
+  const notes = ['Assumes all moves hit; move accuracy is not modeled.'];
+  let turn = 1;
+  for (const action of actions) {
+    if (action.type === 'move' && !action.move.skipped) {
+      const accuracy = action.move.accuracy;
+      if (typeof accuracy === 'number' && accuracy < 100) {
+        const actor =
+          action.actor === 'attacker' ? 'Your Pokémon' : 'The opponent';
+        notes.push(
+          `Turn ${turn}: ${actor}'s ${action.move.name} (${accuracy}% accuracy) is assumed to hit.`,
+        );
+      }
+    } else if (action.type === 'end-turn' && !action.replacement) {
+      turn++;
+    }
+  }
+  return notes;
+}
+
+export function faintProbabilityNote(probability: number): string {
+  return `Estimated chance of a party faint from damage rolls and critical hits: ${(probability * 100).toFixed(1)}%.`;
+}
+
+export function getRiskSourcesFromResults(
+  results: readonly BattlePlanStepResult[],
+): string[] {
+  const sources = new Set<string>();
+  let turn = 1;
+  for (const step of results) {
+    if (
+      step.attackerHp.min === 0 &&
+      step.action.actor === 'defender' &&
+      step.action.type === 'move'
+    ) {
+      const damageType = step.action.move.isCrit
+        ? 'critical hit'
+        : 'damage roll';
+      sources.add(
+        `fainting to a ${damageType} from ${step.action.move.name} on turn ${turn}`,
+      );
+    }
+    if (step.action.type === 'end-turn') turn++;
+  }
+  return [...sources];
+}
+
+export function getRiskSourcesFromTrace(
+  trace?: readonly AutoPlanDecisionTraceEntry[],
+): string[] {
+  return [
+    ...new Set(
+      (trace ?? [])
+        .filter(
+          (entry) =>
+            (entry.decision.startsWith('opponent response') ||
+              entry.decision.startsWith('switch response')) &&
+            entry.status === 'rejected',
+        )
+        .map(
+          (entry) =>
+            `${entry.option.replace(/ \(.*$/, '')} is unsafe: ${entry.reason}`,
+        ),
+    ),
+  ];
+}
+
+interface FullAutoPlanNotesInput {
+  initialNotes: readonly string[];
+  attackerRoster: FullAutoPlanInput['attackerRoster'];
+  state: BattleState;
+  searchNodeBudget: number;
+  nodeBudgetReached: boolean;
+  bossOpponent?: BattlePlanRosterEntry;
+  answerSets: ReadonlyMap<string, readonly string[]>;
+  startingAttackerId: string;
+  finalLead: BattlePlanRosterEntry;
+}
+
+export function buildFullAutoPlanNotes({
+  initialNotes,
+  attackerRoster,
+  state,
+  searchNodeBudget,
+  nodeBudgetReached,
+  bossOpponent,
+  answerSets,
+  startingAttackerId,
+  finalLead,
+}: FullAutoPlanNotesInput): string[] {
+  const notes = [...initialNotes];
+  if (
+    state.actions.some(
+      (action) => action.type === 'move' && action.move.skipped,
+    )
+  ) {
+    notes.push('Assumes at least one turn lost to sleep.');
+  }
+  notes.push(...state.notes);
+  if (nodeBudgetReached) {
+    notes.push(
+      `Search reached its ${searchNodeBudget}-node budget; returning the best plan found so far.`,
+    );
+  }
+  if (bossOpponent) {
+    const bossAnswers = answerSets.get(bossOpponent.id) ?? [];
+    if (bossAnswers.length === 0) {
+      notes.push(
+        `No safe answer was found for ${bossOpponent.label} in the matchup matrix.`,
+      );
+    } else if (bossAnswers.length < attackerRoster.length) {
+      const answerLabels = bossAnswers
+        .map((id) => attackerRoster.find((entry) => entry.id === id)?.label)
+        .filter((label): label is string => label !== undefined);
+      notes.push(
+        `${bossOpponent.label} has the fewest safe answers; preserving ${answerLabels.join(', ')} is prioritized.`,
+      );
+    }
+  }
+  notes.push(...accuracyNotes(state.actions));
+  notes.push(faintProbabilityNote(state.faintProbability));
+  if (state.leadId !== startingAttackerId) {
+    notes.unshift(`Leads with ${finalLead.label}.`);
+  }
+  return notes;
+}

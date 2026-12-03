@@ -3,7 +3,10 @@ import {
   toLegacyId,
   type LegacyGeneration,
 } from 'adapters/legacyShared';
-import { getMaxMoveName, getZMoveName } from 'adapters/legacyMove.names';
+import {
+  getMaxMoveName,
+  getZMoveName,
+} from 'adapters/legacyMove/legacyMove.names';
 import type {
   LegacyMoveData,
   LegacyMoveInput,
