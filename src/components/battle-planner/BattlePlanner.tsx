@@ -31,6 +31,8 @@ import { useActiveInventory } from '../../nuzlocke/useActiveInventory';
 import {
   buildFullAutoPlan,
   type AutoPlanResult,
+  type AutoPlanConditionalPlan,
+  type AutoPlanDecisionTraceEntry,
   type AutoPlanSafety,
 } from 'adapters/autoPlan';
 import type {
@@ -55,6 +57,42 @@ export type PreviousFight = {
   results: readonly BattlePlanStepResult[];
 };
 
+function describeConditionalAction(action: BattlePlanAction): string {
+  if (action.type === 'move') {
+    return `${action.actor} uses ${action.move.name}${action.move.skipped ? ' (lost turn)' : ''}`;
+  }
+  if (action.type === 'switch') {
+    return `${action.actor} switches to ${action.targetPokemonId}`;
+  }
+  if (action.type === 'end-turn') {
+    return 'End turn';
+  }
+  return `${action.actor} updates battle state`;
+}
+
+function ConditionalPlanView({ plan }: { plan: AutoPlanConditionalPlan }) {
+  return (
+    <ol className="small mb-0 ps-3">
+      <li>
+        Turn {plan.turn}: use {plan.attackerMove}.
+        <ul className="ps-3">
+          {plan.responses.map((response, index) => (
+            <li key={`${response.opponentMove}-${index}`}>
+              If the opponent uses {response.opponentMove}:
+              <ol className="ps-3">
+                {response.actions.map((action) => (
+                  <li key={action.id}>{describeConditionalAction(action)}</li>
+                ))}
+              </ol>
+              {response.next && <ConditionalPlanView plan={response.next} />}
+            </li>
+          ))}
+        </ul>
+      </li>
+    </ol>
+  );
+}
+
 type BattlePlannerProps = {
   generation: BattleCombatant['generation'];
   attacker: BattleCombatant;
@@ -65,6 +103,7 @@ type BattlePlannerProps = {
   defenderMoves: readonly MoveDraft[];
   attackerRoster: readonly BattlePlanRosterEntry[];
   defenderRoster: readonly BattlePlanRosterEntry[];
+  futureDefenderRoster?: readonly BattlePlanRosterEntry[];
   attackerRosterId: string;
   defenderRosterId: string;
   actions: BattlePlanAction[];
@@ -283,6 +322,7 @@ export default function BattlePlanner({
   defenderMoves,
   attackerRoster,
   defenderRoster,
+  futureDefenderRoster,
   attackerRosterId,
   defenderRosterId,
   actions,
@@ -305,7 +345,10 @@ export default function BattlePlanner({
   const [autoPlanSummary, setAutoPlanSummary] = useState<{
     headline: string;
     notes: readonly string[];
+    decisionTrace?: readonly AutoPlanDecisionTraceEntry[];
+    conditionalPlan?: AutoPlanConditionalPlan;
   }>();
+  const [showAutoPlanTrace, setShowAutoPlanTrace] = useState(false);
   const [autoPlanSafety, setAutoPlanSafety] = useState<AutoPlanSafety>('any');
   const [healingBreak, setHealingBreak] = useState(false);
   const [continuationError, setContinuationError] = useState<string>();
@@ -688,6 +731,7 @@ export default function BattlePlanner({
       field,
       attackerRoster: attackerRosterWithItems,
       defenderRoster,
+      futureDefenderRoster,
       attackerRosterId: activeStartingIds.attacker,
       defenderRosterId: activeStartingIds.defender,
       useRunAndBunAi: aiProfile === 'run-and-bun',
@@ -700,6 +744,7 @@ export default function BattlePlanner({
       setAutoPlanSummary({
         headline: 'No plan found.',
         notes: plan.notes,
+        decisionTrace: plan.decisionTrace,
       });
       return;
     }
@@ -726,6 +771,8 @@ export default function BattlePlanner({
       setAutoPlanSummary({
         headline: 'Party not updated.',
         notes: [partyError],
+        decisionTrace: plan.decisionTrace,
+        conditionalPlan: plan.conditionalPlan,
       });
       return;
     }
@@ -744,6 +791,8 @@ export default function BattlePlanner({
     setAutoPlanSummary({
       headline: describeOutcome(plan),
       notes: plan.notes,
+      decisionTrace: plan.decisionTrace,
+      conditionalPlan: plan.conditionalPlan,
     });
   };
 
@@ -1471,6 +1520,47 @@ export default function BattlePlanner({
               ))}
             </ul>
           )}
+          {autoPlanSummary.conditionalPlan && (
+            <details className="small mt-2">
+              <summary>Show conditional safety-tier responses</summary>
+              <p className="text-secondary mt-2 mb-1">
+                The tree covers this matchup; the action list shows one
+                representative branch. Use these responses if the opponent
+                chooses differently.
+              </p>
+              <ConditionalPlanView plan={autoPlanSummary.conditionalPlan} />
+            </details>
+          )}
+          {autoPlanSummary.decisionTrace &&
+            autoPlanSummary.decisionTrace.length > 0 && (
+              <details
+                className="small mt-2"
+                onToggle={(event) => {
+                  setShowAutoPlanTrace(event.currentTarget.open);
+                }}
+              >
+                <summary>
+                  Show Auto Plan decision trace (
+                  {autoPlanSummary.decisionTrace.length} branches)
+                </summary>
+                <div>
+                  {showAutoPlanTrace && (
+                    <ol className="mb-0 mt-2 ps-3">
+                      {autoPlanSummary.decisionTrace.map((entry, index) => (
+                        <li key={`${entry.decision}-${entry.option}-${index}`}>
+                          <strong>{entry.status}</strong>: {entry.decision} —{' '}
+                          {entry.option}; cost {entry.cost.toFixed(2)}
+                          {entry.lowestSimulatedHp === undefined
+                            ? ''
+                            : `; lowest simulated HP ${entry.lowestSimulatedHp}`}
+                          . {entry.reason}
+                        </li>
+                      ))}
+                    </ol>
+                  )}
+                </div>
+              </details>
+            )}
         </div>
       )}
 

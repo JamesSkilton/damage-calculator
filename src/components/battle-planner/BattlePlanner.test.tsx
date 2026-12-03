@@ -341,6 +341,36 @@ describe('battle planner turn summary', () => {
     unmount();
   });
 
+  it('shows conditional responses for a zero-risk auto plan', () => {
+    const { unmount } = render(
+      <BattlePlanner
+        {...base}
+        availableMoves={[]}
+        attackerMoves={[move]}
+        defenderMoves={[]}
+        actions={[]}
+        onActionsChange={() => {}}
+        onBack={() => {}}
+      />,
+    );
+
+    fireEvent.change(
+      screen.getByRole('combobox', { name: 'Auto plan safety' }),
+      {
+        target: { value: 'crit-safe' },
+      },
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Auto plan battle' }));
+
+    expect(
+      screen.getByText('Show conditional safety-tier responses'),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/The tree covers this matchup/),
+    ).toBeInTheDocument();
+    unmount();
+  });
+
   it('continues with the original lead and the party state after a switch', () => {
     const roster = [
       ...attackerRoster,
