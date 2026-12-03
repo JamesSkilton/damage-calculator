@@ -11,6 +11,8 @@ export type BattlePlanActor = 'attacker' | 'defender';
 
 export interface BattlePlanMove {
   name: string;
+  /** Optional accuracy metadata for warning-only output; accuracy never affects simulation. */
+  accuracy?: number | true;
   isCrit: boolean;
   hits: number;
   useZ?: boolean;

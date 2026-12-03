@@ -386,6 +386,29 @@ export default function OneVsOneMode() {
     selectedPresetIds.defender,
   ]);
 
+  const futureDefenderRoster = useMemo(
+    () =>
+      (nextTrainerGroup?.presets ?? []).map((preset) => ({
+        id: preset.id,
+        label: `${preset.species} · ${preset.buildName}`,
+        source: nextTrainerGroup?.trainerName ?? 'next trainer',
+        combatant: applyLibraryBaseStats(
+          applyImportedPokemonSet(draft.defender, preset, availableSpecies),
+          libraryBaseStats,
+        ),
+        moves: preset.moves.map((name) =>
+          createMoveDraftForGeneration(name, generation),
+        ),
+      })),
+    [
+      availableSpecies,
+      draft.defender,
+      generation,
+      libraryBaseStats,
+      nextTrainerGroup,
+    ],
+  );
+
   const [matchupSettings, setMatchupSettings] = useState(() =>
     loadMatchupSettings(),
   );
@@ -848,6 +871,7 @@ export default function OneVsOneMode() {
             activeSequence?.roster ?? plannerRosters.attackerRoster
           }
           defenderRoster={plannerRosters.defenderRoster}
+          futureDefenderRoster={futureDefenderRoster}
           attackerRosterId={
             activeSequence?.selectedLeadId ?? plannerRosters.attackerInitialId
           }
