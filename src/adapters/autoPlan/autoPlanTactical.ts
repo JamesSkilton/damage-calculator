@@ -1,0 +1,859 @@
+import { calculateBattleSpeed } from 'calc-runtime';
+import type {
+  BattlePlanAction,
+  BattlePlanMove,
+  BattlePlanRosterEntry,
+} from 'domain/battlePlan';
+import type { BattleCombatant } from 'domain/index';
+import type { BattleStatBoosts } from 'domain/shared';
+import { buildBattlePlanResults } from '../battlePlan';
+import { getMovePriority } from '../movePriority';
+import { inflictsConfusion } from '../moveStatus';
+import type {
+  AutoPlanConditionalPlan,
+  AutoPlanDecisionTraceEntry,
+  AutoPlanInput,
+} from './autoPlan.types';
+import {
+  MAX_TURNS,
+  isBetter,
+  lastAttackerHp,
+  lastDefenderHp,
+  lowestAttackerHp,
+  matchupCost,
+  topDistinctCandidates,
+  type Candidate,
+} from './autoPlanCandidates';
+import { estimateLineFaintProbability, type AutoPlanLine } from './autoPlanHp';
+import {
+  CHOICE_ITEMS,
+  FLINCH_MOVES,
+  SETUP_MOVES,
+  getCandidateItems,
+  orderMovesForSearch,
+  rankDefenderMoves,
+  selectDefenderMoves,
+  splitMoves,
+  worstCaseMove,
+} from './autoPlanMoves';
+
+import { nextId } from './autoPlanActions';
+import { recordDecision } from './autoPlanTrace';
+
+const BEAM_WIDTH = 3;
+const SETUP_BEAM_WIDTH = 2;
+const MAX_ZERO_RISK_POLICY_NODES = 500;
+type Line = AutoPlanLine;
+
+export function searchWithItem(
+  input: AutoPlanInput,
+  item: string | undefined,
+  damagingMoves: readonly BattlePlanMove[],
+  setupMoves: readonly BattlePlanMove[],
+  statusMoves: readonly BattlePlanMove[],
+  trace?: AutoPlanDecisionTraceEntry[],
+  topK = 1,
+): Candidate[] {
+  const { generation, field } = input;
+  const attackerRoster = input.attackerRoster.map((entry) =>
+    entry.id === input.attackerRosterId
+      ? { ...entry, combatant: { ...entry.combatant, item } }
+      : entry,
+  );
+  const attacker = { ...input.attacker, item };
+  const attackerEntry = attackerRoster.find(
+    (entry) => entry.id === input.attackerRosterId,
+  );
+  const defenderEntry = input.defenderRoster.find(
+    (entry) => entry.id === input.defenderRosterId,
+  );
+  if (!attackerEntry || !defenderEntry) return [];
+  const orderedDamagingMoves = orderMovesForSearch(
+    generation,
+    attacker,
+    input.defender,
+    field,
+    damagingMoves,
+    input.defenderMoves,
+  );
+
+  const simulate = (actions: BattlePlanAction[]) =>
+    buildBattlePlanResults({
+      generation,
+      attacker,
+      defender: input.defender,
+      field,
+      actions,
+      attackerRoster,
+      defenderRoster: input.defenderRoster,
+      attackerRosterId: input.attackerRosterId,
+      defenderRosterId: input.defenderRosterId,
+      initialPartyState: input.initialPartyState,
+    });
+
+  const live = (
+    entry: BattlePlanRosterEntry,
+    side: 'attacker' | 'defender',
+    line: Line,
+  ): BattleCombatant => {
+    const last = line.results.at(-1);
+    const hp = last
+      ? side === 'attacker'
+        ? last.attackerHp.max
+        : last.defenderHp.max
+      : input.initialPartyState?.[entry.id]?.hp.min;
+    return {
+      ...entry.combatant,
+      currentHp: hp === undefined ? entry.combatant.currentHp : Math.max(1, hp),
+      status:
+        last && entry.id in last.statuses
+          ? last.statuses[entry.id]
+          : (input.initialPartyState?.[entry.id]?.status ??
+            entry.combatant.status),
+      boosts: last?.boosts[entry.id] ?? entry.combatant.boosts,
+      item:
+        last?.items[entry.id] === 'consumed' ? undefined : entry.combatant.item,
+    };
+  };
+  const speedOf = (
+    combatant: BattleCombatant,
+    side: 'attacker' | 'defender',
+  ) => {
+    try {
+      return calculateBattleSpeed({ generation, combatant, field, side });
+    } catch {
+      return 0;
+    }
+  };
+
+  const strict = input.safety === 'no-death' || input.safety === 'crit-safe';
+
+  const chooseDefenderMoves = (line: Line): BattlePlanMove[] => {
+    const last = line.results.at(-1);
+    const ranked = rankDefenderMoves({
+      generation,
+      ai: live(defenderEntry, 'defender', line),
+      player: live(attackerEntry, 'attacker', line),
+      field: last?.field ?? field,
+      aiMoves: input.defenderMoves.filter((move) => move.name),
+      playerMoves: input.attackerMoves,
+      firstTurnOut:
+        (input.defenderFirstTurnOut ?? true) && line.actions.length === 0,
+      berry: last?.eatenBerries[defenderEntry.id] ?? 'no',
+      useRunAndBunAi: input.useRunAndBunAi,
+    });
+    return selectDefenderMoves(ranked, input.safety);
+  };
+
+  /** Plays one turn: both sides act in speed/priority order, then the turn closes unless the fight ended. */
+  const playTurnAgainstMove = (
+    line: Line,
+    attackerMove: BattlePlanMove,
+    defenderName: string | undefined,
+    setup?: Partial<BattleStatBoosts>,
+    speedTieOrder?: 'attacker' | 'defender',
+  ): { line: Line } | { reason: string } => {
+    const selectedDefenderMove = input.defenderMoves.find(
+      (move) => move.name === defenderName,
+    );
+    const defenderMove = selectedDefenderMove
+      ? worstCaseMove(generation, selectedDefenderMove, input.safety)
+      : undefined;
+    const attackerPriority = getMovePriority(generation, attackerMove.name);
+    const defenderPriority = defenderName
+      ? getMovePriority(generation, defenderName)
+      : 0;
+    const attackerSpeed = speedOf(
+      live(attackerEntry, 'attacker', line),
+      'attacker',
+    );
+    const defenderSpeed = speedOf(
+      live(defenderEntry, 'defender', line),
+      'defender',
+    );
+    const attackerFirst =
+      attackerPriority !== defenderPriority
+        ? attackerPriority > defenderPriority
+        : attackerSpeed !== defenderSpeed
+          ? attackerSpeed > defenderSpeed
+          : (speedTieOrder ??
+              (input.safety === 'any' ? 'attacker' : 'defender')) ===
+            'attacker';
+
+    let current: Line = { ...line, defenderChoice: undefined };
+    const order: ('attacker' | 'defender')[] = attackerFirst
+      ? ['attacker', 'defender']
+      : ['defender', 'attacker'];
+    for (const actor of order) {
+      const last = current.results.at(-1);
+      // The side that was knocked out earlier this turn still gets its slot; the calc skips it.
+      const down =
+        !!last && (last.attackerHp.max === 0 || last.defenderHp.max === 0);
+      let move = actor === 'attacker' ? attackerMove : defenderMove;
+      if (!move) continue;
+      if (actor === 'defender' && input.safety === 'crit-safe') {
+        move = { ...move, isCrit: true };
+      }
+      let sleepServed = current.sleepServed;
+      let skipped = false;
+      const opponentAlreadyMoved = current.actions.at(-1)?.actor === 'defender';
+      if (actor === 'attacker' && !down) {
+        const status = last?.statuses[attackerEntry.id];
+        const losesToStatus =
+          input.safety === 'crit-safe' &&
+          (status === 'par' ||
+            status === 'frz' ||
+            (current.confusionTurns ?? 0) > 0 ||
+            (opponentAlreadyMoved &&
+              !!defenderName &&
+              inflictsConfusion(
+                defenderName,
+                attackerEntry.combatant.ability,
+              )));
+        const losesToFlinch =
+          input.safety === 'crit-safe' &&
+          opponentAlreadyMoved &&
+          !!defenderName &&
+          (FLINCH_MOVES.has(defenderName) ||
+            (input.generation >= 4 &&
+              live(defenderEntry, 'defender', current).ability === 'Stench') ||
+            (input.generation >= 2 &&
+              ["King's Rock", 'Razor Fang'].includes(
+                live(defenderEntry, 'defender', current).item ?? '',
+              ))) &&
+          (last?.damage.max ?? 0) > 0 &&
+          !['Inner Focus', 'Shield Dust'].includes(
+            attackerEntry.combatant.ability ?? '',
+          );
+        if (
+          (status === 'slp' &&
+            (!sleepServed || input.safety === 'crit-safe')) ||
+          losesToStatus ||
+          losesToFlinch
+        ) {
+          move = { ...move, skipped: true };
+          skipped = true;
+          if (status === 'slp') sleepServed = true;
+        } else if (status !== 'slp') {
+          sleepServed = false;
+        }
+      }
+      const actions: BattlePlanAction[] = [
+        ...current.actions,
+        { id: nextId(actor), actor, type: 'move', move: { ...move } },
+      ];
+      let results = simulate(actions);
+      if (actor === 'defender' && !down) {
+        const setup = SETUP_MOVES[move.name];
+        if (setup) {
+          const base =
+            results.at(-1)?.boosts[defenderEntry.id] ??
+            defenderEntry.combatant.boosts;
+          const boosts = { ...base };
+          for (const [stat, stages] of Object.entries(setup)) {
+            const key = stat as keyof BattleStatBoosts;
+            boosts[key] = Math.max(
+              -6,
+              Math.min(6, (boosts[key] ?? 0) + stages),
+            );
+          }
+          actions.push({
+            id: nextId('state'),
+            actor: 'defender',
+            type: 'state',
+            source: 'turn',
+            boosts,
+          });
+          results = simulate(actions);
+        }
+      }
+      if (actor === 'attacker' && setup && !skipped && !down) {
+        const base =
+          results.at(-1)?.boosts[attackerEntry.id] ??
+          attackerEntry.combatant.boosts;
+        const boosts = { ...base };
+        for (const [stat, stages] of Object.entries(setup)) {
+          const key = stat as keyof BattleStatBoosts;
+          boosts[key] = Math.max(-6, Math.min(6, (boosts[key] ?? 0) + stages));
+        }
+        actions.push({
+          id: nextId('state'),
+          actor: 'attacker',
+          type: 'state',
+          source: 'turn',
+          boosts,
+        });
+        results = simulate(actions);
+      }
+      current = {
+        ...current,
+        actions,
+        results,
+        sleepServed,
+        confusionTurns:
+          actor === 'defender' &&
+          input.safety === 'crit-safe' &&
+          defenderName &&
+          inflictsConfusion(defenderName, attackerEntry.combatant.ability)
+            ? 5
+            : actor === 'attacker' &&
+                skipped &&
+                (current.confusionTurns ?? 0) > 0
+              ? (current.confusionTurns ?? 0) - 1
+              : current.confusionTurns,
+        setupUsed: current.setupUsed + (actor === 'attacker' && setup ? 1 : 0),
+      };
+    }
+
+    const end = current.results.at(-1);
+    if (!end || current.results.some((step) => step.error)) {
+      return { reason: 'The simulated turn contains an unresolved action.' };
+    }
+    if (end.attackerHp.max === 0) {
+      return { reason: 'The attacker faints during this turn.' };
+    }
+    // Every turn closes, even one that ends in a KO; the replacement then gets its own turn.
+    const actions: BattlePlanAction[] = [
+      ...current.actions,
+      { id: nextId('end-turn'), actor: 'attacker', type: 'end-turn' },
+    ];
+    current = { ...current, actions, results: simulate(actions) };
+    if (current.results.at(-1)!.attackerHp.max === 0) {
+      return { reason: 'The attacker faints at the end of this turn.' };
+    }
+    if (strict && current.results.some((step) => step.attackerHp.min === 0)) {
+      return {
+        reason:
+          'Rejected by the strict safety setting because some roll faints the attacker.',
+      };
+    }
+    return { line: current };
+  };
+  const playTurn = (
+    line: Line,
+    attackerMove: BattlePlanMove,
+    setup?: Partial<BattleStatBoosts>,
+  ): { line: Line } | { reason: string } => {
+    const defenderMoves = chooseDefenderMoves(line);
+    const responses = defenderMoves.length ? defenderMoves : [undefined];
+    const branches = responses.flatMap((defenderMove) => {
+      const defenderPriority = defenderMove
+        ? getMovePriority(generation, defenderMove.name)
+        : 0;
+      const attackerPriority = getMovePriority(generation, attackerMove.name);
+      const tied =
+        defenderPriority === attackerPriority &&
+        speedOf(live(attackerEntry, 'attacker', line), 'attacker') ===
+          speedOf(live(defenderEntry, 'defender', line), 'defender');
+      const orders: ('attacker' | 'defender' | undefined)[] =
+        tied && input.safety === 'any' ? ['attacker', 'defender'] : [undefined];
+      return orders.map((order) => {
+        const branch = playTurnAgainstMove(
+          line,
+          attackerMove,
+          defenderMove?.name,
+          setup,
+          order,
+        );
+        const branchLine = 'line' in branch ? branch.line : undefined;
+        recordDecision(
+          trace,
+          `opponent response (${input.safety ?? 'any'}) on turn ${line.actions.filter((a) => a.type === 'end-turn').length + 1}`,
+          `${defenderMove?.name ?? 'no move'}${order ? ` (${order} first on speed tie)` : ''}`,
+          branchLine ? (lowestAttackerHp(branchLine) ?? 0) : 1_000_000,
+          branchLine ? lowestAttackerHp(branchLine) : lowestAttackerHp(line),
+          branchLine ? 'considered' : 'rejected',
+          branchLine
+            ? 'Response simulated for this safety tier.'
+            : 'reason' in branch
+              ? branch.reason
+              : 'Unable to simulate this response.',
+        );
+        return branch;
+      });
+    });
+    const failed = branches.find(
+      (branch): branch is { reason: string } => !('line' in branch),
+    );
+    if (failed) {
+      return { reason: failed.reason };
+    }
+    const surviving = branches.filter(
+      (branch): branch is { line: Line } => 'line' in branch,
+    );
+    if (surviving.length === 0) {
+      return {
+        reason: 'Every considered opponent response faints the attacker.',
+      };
+    }
+    return {
+      line: surviving
+        .map(({ line: branch }) => branch)
+        .sort(
+          (a, b) =>
+            lowestAttackerHp(a)! - lowestAttackerHp(b)! ||
+            lastDefenderHp(b) - lastDefenderHp(a),
+        )[0]!,
+    };
+  };
+
+  const locked = item !== undefined && CHOICE_ITEMS.has(item);
+  const usableSetup = locked ? [] : setupMoves;
+  const lineDecision = `move line (${input.attackerRosterId} vs ${input.defenderRosterId}; ${item ?? 'no item'})`;
+  if (input.safety === 'crit-safe' || input.safety === 'no-death') {
+    let policyNodes = 0;
+    const solvePolicy = (
+      line: Line,
+      turn: number,
+    ):
+      | {
+          line: Line;
+          policy: AutoPlanConditionalPlan;
+          turns: number;
+          terminalLines: readonly Line[];
+        }
+      | undefined => {
+      if (turn > MAX_TURNS || policyNodes++ >= MAX_ZERO_RISK_POLICY_NODES) {
+        return undefined;
+      }
+      const options: {
+        move: BattlePlanMove;
+        setup?: Partial<BattleStatBoosts>;
+        status?: boolean;
+      }[] = orderedDamagingMoves
+        .filter(
+          (move) =>
+            (!line.lockedMove || move.name === line.lockedMove) &&
+            (move.name !== 'Fake Out' ||
+              ((input.attackerFirstTurnOut ?? true) &&
+                line.actions.length === 0)),
+        )
+        .map((move) => ({ move }));
+      if (line.setupUsed === 0 && turn < MAX_TURNS) {
+        for (const move of usableSetup) {
+          options.push({ move, setup: SETUP_MOVES[move.name] });
+        }
+      }
+      if (!locked && !line.statusUsed) {
+        for (const move of statusMoves) options.push({ move, status: true });
+      }
+      for (const { move, setup, status } of options) {
+        const responses = chooseDefenderMoves(line);
+        const considered = responses.length ? responses : [undefined];
+        const branches: {
+          opponentMove: string;
+          actions: readonly BattlePlanAction[];
+          next?: AutoPlanConditionalPlan;
+          line: Line;
+          turns: number;
+          terminalLines: readonly Line[];
+        }[] = [];
+        let failed = false;
+        for (const response of considered) {
+          const result = playTurnAgainstMove(line, move, response?.name, setup);
+          if (!('line' in result)) {
+            failed = true;
+            recordDecision(
+              trace,
+              `opponent response (${input.safety}) on turn ${turn}`,
+              `${move.name} if opponent uses ${response?.name ?? 'no move'}`,
+              1_000_000 + turn,
+              lowestAttackerHp(line),
+              'rejected',
+              result.reason,
+            );
+            break;
+          }
+          const child = result.line;
+          child.statusUsed ||= status ?? false;
+          const responseTrace = recordDecision(
+            trace,
+            `opponent response (${input.safety}) on turn ${turn}`,
+            `${move.name} if opponent uses ${response?.name ?? 'no move'}`,
+            lowestAttackerHp(child) ?? 0,
+            lowestAttackerHp(child),
+            'considered',
+            'The branch survives this opponent response.',
+          );
+          child.lockedMove = locked && !setup ? move.name : undefined;
+          const won = child.results.at(-1)?.defenderHp.max === 0;
+          const continuation = won ? undefined : solvePolicy(child, turn + 1);
+          if (!won && !continuation) {
+            failed = true;
+            if (responseTrace) {
+              responseTrace.status = 'rejected';
+              responseTrace.reason =
+                'No continuation safely defeats the opponent within the turn limit.';
+            }
+            recordDecision(
+              trace,
+              `zero-risk policy turn ${turn}`,
+              `${move.name} if opponent uses ${response?.name ?? 'no move'}`,
+              1_000_000 + turn,
+              lowestAttackerHp(child),
+              'rejected',
+              'No continuation safely defeats the opponent within the turn limit.',
+            );
+            break;
+          }
+          branches.push({
+            opponentMove: response?.name ?? 'no move',
+            actions: child.actions.slice(line.actions.length),
+            next: continuation?.policy,
+            line: continuation?.line ?? child,
+            turns: continuation?.turns ?? turn,
+            terminalLines: continuation?.terminalLines ?? [child],
+          });
+        }
+        if (failed || branches.length !== considered.length) continue;
+        const terminalLines = branches.flatMap(
+          (branch) => branch.terminalLines,
+        );
+        const representative = [...terminalLines].sort(
+          (a, b) =>
+            (lowestAttackerHp(a) ?? 0) - (lowestAttackerHp(b) ?? 0) ||
+            lastDefenderHp(b) - lastDefenderHp(a),
+        )[0]!;
+        recordDecision(
+          trace,
+          `zero-risk policy turn ${turn}`,
+          move.name,
+          Math.max(...branches.map((branch) => branch.turns)),
+          lowestAttackerHp(representative),
+          'selected',
+          `Survives every considered response and guarantees a knockout in at most ${Math.max(...branches.map((branch) => branch.turns))} turns.`,
+        );
+        return {
+          line: representative,
+          policy: {
+            turn,
+            attackerMove: move.name,
+            responses: branches.map(({ opponentMove, actions, next }) => ({
+              opponentMove,
+              actions,
+              next,
+            })),
+          },
+          turns: Math.max(...branches.map((branch) => branch.turns)),
+          terminalLines,
+        };
+      }
+      return undefined;
+    };
+    const policy = solvePolicy(
+      {
+        actions: [],
+        results: [],
+        sleepServed: false,
+        setupUsed: 0,
+        statusUsed: false,
+      },
+      1,
+    );
+    if (!policy) return [];
+    const hpRisk = estimateLineFaintProbability(
+      input,
+      policy.line,
+      input.attackerRosterId,
+    );
+    return [
+      {
+        attackerId: input.attackerRosterId,
+        item,
+        line: policy.line,
+        outcome: 'guaranteed-ko',
+        turns: policy.turns,
+        faintProbability: hpRisk.probability,
+        hpDistribution: hpRisk.hpDistribution,
+        conditionalPlan: policy.policy,
+        conditionalOutcomes: policy.terminalLines,
+      },
+    ];
+  }
+
+  let beam: Line[] = [
+    {
+      actions: [],
+      results: [],
+      sleepServed: false,
+      setupUsed: 0,
+      statusUsed: false,
+      confusionTurns: 0,
+    },
+  ];
+  let best: Candidate | undefined;
+  let fallback: Line | undefined;
+  let bestTrace: AutoPlanDecisionTraceEntry | undefined;
+  let fallbackTrace: AutoPlanDecisionTraceEntry | undefined;
+  const branchTraces = new Map<Line, AutoPlanDecisionTraceEntry>();
+  const found: Candidate[] = [];
+  const candidateTraces = new Map<Candidate, AutoPlanDecisionTraceEntry>();
+
+  for (let turn = 1; turn <= MAX_TURNS; turn++) {
+    const next: Line[] = [];
+    for (const line of beam) {
+      const options: {
+        move: BattlePlanMove;
+        setup?: Partial<BattleStatBoosts>;
+        status?: boolean;
+      }[] = orderedDamagingMoves
+        .filter(
+          (move) =>
+            (!line.lockedMove || move.name === line.lockedMove) &&
+            (move.name !== 'Fake Out' ||
+              ((input.attackerFirstTurnOut ?? true) &&
+                line.actions.length === 0)),
+        )
+        .map((move) => ({ move }));
+      if (line.setupUsed === 0 && turn < MAX_TURNS) {
+        for (const move of usableSetup) {
+          options.push({ move, setup: SETUP_MOVES[move.name] });
+        }
+      }
+      if (!locked && !line.statusUsed) {
+        for (const move of statusMoves) options.push({ move, status: true });
+      }
+      for (const { move, setup, status } of options) {
+        const result = playTurn(line, move, setup);
+        if (!('line' in result)) {
+          recordDecision(
+            trace,
+            lineDecision,
+            `${move.name}${setup ? ' (setup)' : ''}`,
+            1_000_000 + turn,
+            lowestAttackerHp(line),
+            'rejected',
+            result.reason,
+          );
+          continue;
+        }
+        const child = result.line;
+        child.statusUsed ||= status ?? false;
+        const branch = recordDecision(
+          trace,
+          lineDecision,
+          `${move.name}${setup ? ' (setup)' : ''}`,
+          turn * 10 +
+            lastDefenderHp(child) / 1000 -
+            (lowestAttackerHp(child) ?? 0) / 10000,
+          lowestAttackerHp(child),
+          'considered',
+          'Simulated successfully; retained for candidate ranking.',
+        );
+        child.lockedMove = locked && !setup ? move.name : undefined;
+        const defenderDown = child.results.at(-1)!.defenderHp.max === 0;
+        if (defenderDown) {
+          const safe = child.results.every((step) => step.attackerHp.min > 0);
+          const hpRisk = estimateLineFaintProbability(
+            input,
+            child,
+            input.attackerRosterId,
+          );
+          const candidate: Candidate = {
+            attackerId: input.attackerRosterId,
+            item,
+            line: child,
+            outcome: safe ? 'guaranteed-ko' : 'risky-ko',
+            turns: turn,
+            faintProbability: hpRisk.probability,
+            hpDistribution: hpRisk.hpDistribution,
+          };
+          found.push(candidate);
+          if (branch) candidateTraces.set(candidate, branch);
+          const retained = topDistinctCandidates(
+            found,
+            topK,
+            input.attacker.item,
+          );
+          found.splice(0, found.length, ...retained);
+          if (isBetter(candidate, best, input.attacker.item)) {
+            if (bestTrace) {
+              bestTrace.status = 'rejected';
+              bestTrace.reason = 'Superseded by a better line in this matchup.';
+            }
+            best = candidate;
+            bestTrace = branch;
+            if (branch) {
+              branch.status = 'selected';
+              branch.reason = `Best line so far: ${candidate.outcome} in ${turn} turn${turn === 1 ? '' : 's'}.`;
+            }
+          } else if (branch) {
+            branch.status = 'rejected';
+            branch.reason = 'A better line already exists in this matchup.';
+          }
+        } else {
+          next.push(child);
+          if (branch) branchTraces.set(child, branch);
+        }
+      }
+    }
+    if (topK === 1 && best?.outcome === 'guaranteed-ko') {
+      for (const line of next) {
+        const branch = branchTraces.get(line);
+        if (branch && branch.status === 'considered') {
+          branch.status = 'rejected';
+          branch.reason = 'Search stopped after finding a guaranteed knockout.';
+        }
+      }
+      break;
+    }
+    const byProgress = (a: Line, b: Line) =>
+      lastDefenderHp(a) - lastDefenderHp(b) ||
+      lastAttackerHp(b) - lastAttackerHp(a);
+    // Setup lines deal no damage yet, so they get their own slots instead of competing on HP dealt.
+    const nextBeam = [
+      ...next
+        .filter((line) => line.setupUsed === 0 && !line.statusUsed)
+        .sort(byProgress)
+        .slice(0, BEAM_WIDTH * topK),
+      ...next
+        .filter((line) => line.setupUsed > 0 && !line.statusUsed)
+        .sort(byProgress)
+        .slice(0, SETUP_BEAM_WIDTH * topK),
+      ...next
+        .filter((line) => line.statusUsed)
+        .sort(byProgress)
+        .slice(0, SETUP_BEAM_WIDTH * topK),
+    ];
+    const retained = new Set(nextBeam);
+    for (const line of next) {
+      const branch = branchTraces.get(line);
+      if (!branch || branch.status !== 'considered') continue;
+      if (retained.has(line)) {
+        branch.reason = 'Retained within the per-turn beam.';
+      } else {
+        branch.status = 'rejected';
+        branch.reason = 'Pruned by the per-turn beam width.';
+      }
+    }
+    beam = nextBeam;
+    fallback = [...beam].sort(byProgress)[0] ?? fallback;
+    fallbackTrace = fallback ? branchTraces.get(fallback) : fallbackTrace;
+    if (beam.length === 0) break;
+  }
+
+  const fallbackHpRisk = fallback
+    ? estimateLineFaintProbability(input, fallback, input.attackerRosterId)
+    : undefined;
+  const fallbackCandidate =
+    fallback && fallbackHpRisk
+      ? {
+          attackerId: input.attackerRosterId,
+          item,
+          line: fallback,
+          outcome: 'no-ko' as const,
+          turns: MAX_TURNS,
+          faintProbability: fallbackHpRisk.probability,
+          hpDistribution: fallbackHpRisk.hpDistribution,
+        }
+      : undefined;
+  const candidates = topDistinctCandidates(
+    fallbackCandidate ? [...found, fallbackCandidate] : found,
+    topK,
+    input.attacker.item,
+  );
+  const retainedCandidates = new Set(candidates);
+  for (const [candidate, candidateTrace] of candidateTraces) {
+    if (!retainedCandidates.has(candidate)) {
+      candidateTrace.status = 'rejected';
+      candidateTrace.reason =
+        'Not retained among the top distinct matchup outcomes.';
+    } else if (candidate === candidates[0]) {
+      candidateTrace.status = 'selected';
+      candidateTrace.reason = `Best retained line: ${candidate.outcome} in ${candidate.turns} turn${candidate.turns === 1 ? '' : 's'}.`;
+    } else {
+      candidateTrace.status = 'considered';
+      candidateTrace.reason =
+        'Retained as an alternate distinct matchup outcome.';
+    }
+  }
+  if (
+    fallbackCandidate &&
+    candidates.includes(fallbackCandidate) &&
+    fallbackTrace
+  ) {
+    fallbackTrace.status =
+      fallbackCandidate === candidates[0] ? 'selected' : 'considered';
+    fallbackTrace.reason =
+      fallbackCandidate === candidates[0]
+        ? 'Selected as the highest-progress line within the search horizon.'
+        : 'Retained as an alternate distinct no-knockout outcome.';
+  }
+  if (best && bestTrace && candidates[0] === best) {
+    bestTrace.status = 'selected';
+    bestTrace.reason = `Selected best line: ${best.outcome} in ${best.turns} turn${best.turns === 1 ? '' : 's'}.`;
+  }
+  return candidates;
+}
+
+export function planSegment(
+  input: AutoPlanInput,
+  items: readonly (string | undefined)[] | 'search',
+  trace?: AutoPlanDecisionTraceEntry[],
+  topK = 1,
+): Candidate[] {
+  const { damaging, setup, status } = splitMoves(
+    input.generation,
+    input.attackerMoves,
+    input.defender.types,
+  );
+  if (damaging.length === 0) return [];
+  const candidates =
+    items === 'search'
+      ? getCandidateItems(
+          input,
+          damaging.map((move) => move.name),
+          input.availableItems,
+        )
+      : items;
+  let best: Candidate | undefined;
+  let bestItemTrace: AutoPlanDecisionTraceEntry | undefined;
+  const found: Candidate[] = [];
+  for (const item of candidates) {
+    const itemCandidates = searchWithItem(
+      input,
+      item,
+      damaging,
+      setup,
+      status,
+      trace,
+      topK,
+    );
+    const candidate = itemCandidates[0];
+    found.push(...itemCandidates);
+    const candidateCost = matchupCost(candidate);
+    const entry = recordDecision(
+      trace,
+      'held item',
+      item ?? 'no item',
+      candidateCost,
+      candidate ? lowestAttackerHp(candidate.line) : undefined,
+      candidate ? 'considered' : 'rejected',
+      candidate
+        ? 'Scored against this matchup.'
+        : 'No viable line with this item.',
+    );
+    if (candidate && isBetter(candidate, best, input.attacker.item)) {
+      if (bestItemTrace) {
+        bestItemTrace.status = 'rejected';
+        bestItemTrace.reason = 'Superseded by a better item and move line.';
+      }
+      best = candidate;
+      bestItemTrace = entry;
+      if (entry) {
+        entry.status = 'selected';
+        entry.reason = 'Best item and move line for this matchup so far.';
+      }
+    } else if (entry && candidate) {
+      entry.status = 'rejected';
+      entry.reason =
+        'A better item and move line already exists for this matchup.';
+    }
+  }
+  const results = topDistinctCandidates(found, topK, input.attacker.item);
+  if (best && results[0] !== best && bestItemTrace) {
+    bestItemTrace.status = 'considered';
+    bestItemTrace.reason = 'Retained as an alternate distinct matchup outcome.';
+  }
+  return results;
+}

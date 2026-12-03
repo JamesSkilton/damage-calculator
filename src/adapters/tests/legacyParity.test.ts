@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { normalizeCalcResult } from 'adapters/calcResult.helpers';
+import { normalizeCalcResult } from 'adapters/calcResult';
 import { legacyParityFixtures } from 'adapters/tests/legacyParity.fixtures';
 
 describe('legacy parity fixtures', () => {
