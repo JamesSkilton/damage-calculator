@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { BattleGeneration } from 'domain/index';
 import { battleGenerations } from '../combatant/shared/combatantPanel.constants';
 import { parseRoutesText, routesToText } from '../../nuzlocke/gameText';
+import { gameTemplates } from '../../nuzlocke/gameTemplates';
 import type { GameInput, NuzlockeGame } from '../../nuzlocke/types';
 
 type Props = {
@@ -21,12 +22,14 @@ export default function GameManager({
 }: Props) {
   const [editingId, setEditingId] = useState<string>();
   const [creating, setCreating] = useState(false);
+  const [template, setTemplate] = useState<(typeof gameTemplates)[number]>();
   const editing = games.find((game) => game.id === editingId);
   const open = creating || editing !== undefined;
 
   const close = () => {
     setCreating(false);
     setEditingId(undefined);
+    setTemplate(undefined);
   };
 
   return (
@@ -110,7 +113,7 @@ export default function GameManager({
                 id="game-name"
                 name="name"
                 className="form-control"
-                defaultValue={editing?.name}
+                defaultValue={editing?.name ?? template?.name}
                 maxLength={80}
                 required
               />
@@ -123,7 +126,11 @@ export default function GameManager({
                 id="game-generation"
                 name="generation"
                 className="form-select"
-                defaultValue={editing?.generation ?? defaultGeneration}
+                defaultValue={
+                  editing?.generation ??
+                  template?.generation ??
+                  defaultGeneration
+                }
               >
                 {battleGenerations.map((generation) => (
                   <option key={generation} value={generation}>
@@ -142,7 +149,11 @@ export default function GameManager({
               name="routes"
               className="form-control font-monospace"
               rows={10}
-              defaultValue={editing ? routesToText(editing.routes) : ''}
+              defaultValue={
+                editing
+                  ? routesToText(editing.routes)
+                  : (template?.routes ?? '')
+              }
               placeholder={
                 'Route 101: Zigzagoon 45%, Wurmple 45%, Poochyena 10%\nRoute 119 [Grass]: Zigzagoon 45%, Oddish 55%\nRoute 119 [Surfing]: Tentacool 60%, Wingull 40%\nRoute 119 [Fishing]: Magikarp 70%, Barboach 30%\nMeteor Falls > 1F1 [Grass]: Zubat 50%, Lunatone 10%\nMeteor Falls > 1F1 [Surfing]: Golbat 100%\nMeteor Falls > 1F2 [Grass]: Golbat 30%, Solrock 10%\nRustboro City'
               }
@@ -176,7 +187,7 @@ export default function GameManager({
           </div>
         </form>
       ) : (
-        <div>
+        <div className="d-flex flex-wrap gap-2">
           <button
             type="button"
             className="btn btn-outline-primary"
@@ -185,6 +196,20 @@ export default function GameManager({
           >
             New game
           </button>
+          {gameTemplates.map((gameTemplate) => (
+            <button
+              key={gameTemplate.name}
+              type="button"
+              className="btn btn-outline-primary"
+              disabled={disabled}
+              onClick={() => {
+                setTemplate(gameTemplate);
+                setCreating(true);
+              }}
+            >
+              Use {gameTemplate.name} template
+            </button>
+          ))}
         </div>
       )}
     </div>
