@@ -829,6 +829,147 @@ describe('battle plan adapter', () => {
     },
   );
 
+  it.each(['attacker', 'defender'] as const)(
+    'applies recoil to the %s and carries it into the next action',
+    (actor) => {
+      const team = createTeamDraft(9);
+      const move = {
+        name: 'Double-Edge',
+        isCrit: false,
+        hits: 1,
+        isStellarFirstUse: false,
+        timesUsed: 1,
+      };
+      const [hit, next] = buildBattlePlanResults({
+        generation: 9,
+        attacker: { ...team.attacker, currentHp: actor === 'attacker' ? 100 : 3, item: undefined },
+        defender: { ...team.defender, currentHp: actor === 'defender' ? 100 : 3, item: undefined },
+        field: createBattleFieldDraft(9),
+        actions: [
+          { id: 'hit', actor, type: 'move', move },
+          { id: 'state', actor, type: 'state' },
+        ],
+      });
+      expect(hit.damage.min).toBeGreaterThanOrEqual(3);
+      expect(actor === 'attacker' ? hit.attackerHp : hit.defenderHp).toEqual({ min: 99, max: 99 });
+      expect(actor === 'attacker' ? next.attackerHp : next.defenderHp).toEqual({ min: 99, max: 99 });
+    },
+  );
+
+  it('uses damage rolls for recoil and respects immunity, protection, and recoil immunity', () => {
+    const team = createTeamDraft(9);
+    const move = { name: 'Double-Edge', isCrit: false, hits: 1, isStellarFirstUse: false, timesUsed: 1 };
+    const base = {
+      generation: 9 as const,
+      attacker: { ...team.attacker, currentHp: 100, item: undefined, ability: 'Overgrow' },
+      defender: { ...team.defender, currentHp: 200, item: undefined },
+      field: createBattleFieldDraft(9),
+      actions: [{ id: 'hit', actor: 'attacker' as const, type: 'move' as const, move }],
+    };
+    const [hit] = buildBattlePlanResults(base);
+    expect(hit.damage.min).toBeGreaterThan(0);
+    expect(hit.attackerHp).toEqual({
+      min: Math.max(0, 100 - Math.max(1, Math.round(Math.min(hit.damage.max, 200) * 0.33))),
+      max: Math.max(0, 100 - Math.max(1, Math.round(Math.min(hit.damage.min, 200) * 0.33))),
+    });
+    for (const ability of ['Rock Head', 'Magic Guard']) {
+      const [immune] = buildBattlePlanResults({ ...base, attacker: { ...base.attacker, ability } });
+      expect(immune.attackerHp).toEqual({ min: 100, max: 100 });
+    }
+    const [immune] = buildBattlePlanResults({
+      ...base,
+      defender: { ...base.defender, species: 'Gengar', types: ['Ghost', 'Poison'] },
+    });
+    expect(immune.damage.max).toBe(0);
+    expect(immune.attackerHp).toEqual({ min: 100, max: 100 });
+    const [protectedHit] = buildBattlePlanResults({
+      ...base,
+      field: { ...base.field, defenderSide: { ...base.field.defenderSide, isProtected: true } },
+    });
+    expect(protectedHit.attackerHp).toEqual({ min: 100, max: 100 });
+  });
+
+  it('applies fixed HP recoil and triggers a healing Berry', () => {
+    const team = createTeamDraft(9);
+    const move = { name: 'Steel Beam', isCrit: false, hits: 1, isStellarFirstUse: false, timesUsed: 1 };
+    const base = {
+      generation: 9 as const,
+      attacker: { ...team.attacker, currentHp: 0, item: 'Sitrus Berry', ability: 'Rock Head' },
+      defender: { ...team.defender, currentHp: 0 },
+      field: createBattleFieldDraft(9),
+      actions: [{ id: 'hit', actor: 'attacker' as const, type: 'move' as const, move }],
+    };
+    const [hit] = buildBattlePlanResults(base);
+    const maxHp = hit.maxHp.attacker;
+    const afterRecoil = maxHp - Math.round(maxHp / 2);
+    expect(hit.attackerHp).toEqual({
+      min: afterRecoil + Math.floor(maxHp / 4),
+      max: afterRecoil + Math.floor(maxHp / 4),
+    });
+    expect(hit.healing).toContainEqual({
+      pokemonId: 'initial-attacker',
+      source: 'Sitrus Berry',
+      amount: { min: Math.floor(maxHp / 4), max: Math.floor(maxHp / 4) },
+    });
+    const [guarded] = buildBattlePlanResults({
+      ...base, attacker: { ...base.attacker, ability: 'Magic Guard', item: undefined },
+    });
+    expect(guarded.attackerHp).toEqual({ min: maxHp, max: maxHp });
+  });
+
+  it('uses generation-specific recoil rounding and does not apply base-move recoil to Z-Moves', () => {
+    const team = createTeamDraft(4);
+    const move = { name: 'Double-Edge', isCrit: false, hits: 1, isStellarFirstUse: false, timesUsed: 1 };
+    const base = {
+      generation: 4 as const,
+      attacker: { ...team.attacker, currentHp: 100, item: undefined, ability: 'Overgrow' },
+      defender: { ...team.defender, currentHp: 200, item: undefined },
+      field: createBattleFieldDraft(4),
+      actions: [{ id: 'hit', actor: 'attacker' as const, type: 'move' as const, move }],
+    };
+    const [hit] = buildBattlePlanResults(base);
+    expect(hit.damage.min).toBeGreaterThan(0);
+    expect(hit.attackerHp).toEqual({
+      min: Math.max(0, 100 - Math.max(1, Math.floor(Math.min(hit.damage.max, 200) / 3))),
+      max: Math.max(0, 100 - Math.max(1, Math.floor(Math.min(hit.damage.min, 200) / 3))),
+    });
+    const [zMove] = buildBattlePlanResults({
+      ...base,
+      generation: 7,
+      field: createBattleFieldDraft(7),
+      actions: [{ ...base.actions[0], move: { ...move, useZ: true } }],
+    });
+    expect(zMove.damage.min).toBeGreaterThan(0);
+    expect(zMove.attackerHp).toEqual({ min: 100, max: 100 });
+  });
+
+  it('applies Struggle recoil despite Magic Guard and skips Chloroblast recoil on failure', () => {
+    const team = createTeamDraft(9);
+    const move = { name: 'Struggle', isCrit: false, hits: 1, isStellarFirstUse: false, timesUsed: 1 };
+    const base = {
+      generation: 9 as const,
+      attacker: { ...team.attacker, currentHp: 0, item: undefined, ability: 'Magic Guard' },
+      defender: { ...team.defender, currentHp: 0 },
+      field: createBattleFieldDraft(9),
+      actions: [{ id: 'hit', actor: 'attacker' as const, type: 'move' as const, move }],
+    };
+    const [struggle] = buildBattlePlanResults(base);
+    expect(struggle.damage.min).toBeGreaterThan(0);
+    const maxHp = struggle.maxHp.attacker;
+    expect(struggle.attackerHp).toEqual({
+      min: maxHp - Math.round(maxHp / 4),
+      max: maxHp - Math.round(maxHp / 4),
+    });
+    const [chloroblast] = buildBattlePlanResults({
+      ...base,
+      attacker: { ...base.attacker, ability: 'Overgrow' },
+      field: { ...base.field, defenderSide: { ...base.field.defenderSide, isProtected: true } },
+      actions: [{ ...base.actions[0], move: { ...move, name: 'Chloroblast' } }],
+    });
+    expect(chloroblast.damage.max).toBe(0);
+    expect(chloroblast.attackerHp).toEqual({ min: maxHp, max: maxHp });
+  });
+
   it('handles Big Root, immunity, and Liquid Ooze for drain moves', () => {
     const team = createTeamDraft(9);
     const move = {

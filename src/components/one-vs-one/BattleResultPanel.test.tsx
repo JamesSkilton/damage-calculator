@@ -48,6 +48,8 @@ describe('BattleResultPanel', () => {
               defenderMaxHp: 279,
               defenderCurrentHp: 279,
               attackerMaxHp: 300,
+              struggleRecoil: false,
+              mindBlownRecoil: false,
               moveCategory: 'Special',
               isSuperEffective: false,
               koBreakdown: [

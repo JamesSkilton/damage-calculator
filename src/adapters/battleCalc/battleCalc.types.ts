@@ -39,6 +39,9 @@ export interface BattleCalcDetails {
   attackerMaxHp: number;
   drain?: readonly [number, number];
   drainHitDamage?: readonly { min: number; max: number }[];
+  recoil?: readonly [number, number];
+  struggleRecoil: boolean;
+  mindBlownRecoil: boolean;
   moveCategory: string;
   /** The move is more than neutral against the defender's types. */
   isSuperEffective: boolean;
