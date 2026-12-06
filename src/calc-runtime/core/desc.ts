@@ -281,7 +281,7 @@ export function getKOChance(
     return {chance: 0, n: 0, text: ''};
   }
   if (damage[damage.length - 1] === 0) {
-    error(err, 'damage[damage.length - 1] === 0.');
+    if (err) error(err, 'damage[damage.length - 1] === 0.');
     return {chance: 0, n: 0, text: ''};
   }
 

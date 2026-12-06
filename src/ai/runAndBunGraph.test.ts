@@ -78,6 +78,29 @@ describe('graph AI prediction', () => {
     expect(move.traces[0].rules).toEqual(['Pirouette form: never (-20)']);
   });
 
+  it('only scores poison moves against susceptible targets or with Corrosion', () => {
+    const moves = [status('Toxic'), attack('Tackle', [40])];
+    for (const playerTypes of [['Steel'], ['Water', 'Poison']]) {
+      const prediction = result({ ...base, playerTypes, moves });
+      expect(prediction.find((move) => move.name === 'Toxic')).toMatchObject({
+        chance: 0,
+        traces: [
+          expect.objectContaining({
+            rules: ['Target is immune to poison: never (-20)'],
+          }),
+        ],
+      });
+    }
+    for (const context of [
+      { playerTypes: ['Water'] },
+      { playerTypes: ['Steel'], aiAbility: 'Corrosion' },
+    ]) {
+      const prediction = result({ ...base, ...context, moves });
+      expect(
+        prediction.find((move) => move.name === 'Toxic')?.chance,
+      ).toBeGreaterThan(0);
+    }
+  });
   it('combines chance branches and splits selection ties', () => {
     const moves = result({
       ...base,

@@ -11,8 +11,12 @@ import type {
 } from 'domain/battlePlan';
 import type { BattleCombatant } from 'domain/combatant';
 import type { BattleStatBoosts, BattleStatusName } from 'domain/shared';
-import { calculateEndOfTurnResidual, isBattleGrounded, type EndOfTurnResidual } from 'calc-runtime';
-import { buildBattleCalcBreakdowns } from './battleCalc';
+import {
+  calculateEndOfTurnResidual,
+  isBattleGrounded,
+  type EndOfTurnResidual,
+} from 'calc-runtime';
+import { cachedBattleCalcBreakdowns as buildBattleCalcBreakdowns } from './battleCalcCache';
 import { getInflictedStatus, inflictsConfusion } from './moveStatus';
 import {
   canEatBerry,
@@ -27,14 +31,21 @@ import { toID } from 'calc-runtime/core/util';
 import { intimidateBoosts } from 'calc-runtime/core/mechanics/intimidate';
 
 const partialTrappingMoves = new Set([
-  'Bind', 'Clamp', 'Fire Spin', 'Infestation', 'Magma Storm', 'Sand Tomb',
-  'Snap Trap', 'Thunder Cage', 'Whirlpool', 'Wrap',
+  'Bind',
+  'Clamp',
+  'Fire Spin',
+  'Infestation',
+  'Magma Storm',
+  'Sand Tomb',
+  'Snap Trap',
+  'Thunder Cage',
+  'Whirlpool',
+  'Wrap',
 ]);
 
-const guaranteedMoveStatDrops: Readonly<Record<
-  string,
-  { generation: number; stat: keyof BattleStatBoosts }
->> = {
+const guaranteedMoveStatDrops: Readonly<
+  Record<string, { generation: number; stat: keyof BattleStatBoosts }>
+> = {
   'Icy Wind': { generation: 2, stat: 'spe' },
   'Rock Tomb': { generation: 3, stat: 'spe' },
   'Mud Shot': { generation: 3, stat: 'spe' },
@@ -126,9 +137,10 @@ export function buildBattlePlanResults(
   return runBattlePlan(input, false).results;
 }
 
-export function simulateBattlePlan(
-  input: BattlePlanInput,
-): { results: BattlePlanStepResult[]; partyState: BattlePlanPartyState } {
+export function simulateBattlePlan(input: BattlePlanInput): {
+  results: BattlePlanStepResult[];
+  partyState: BattlePlanPartyState;
+} {
   return runBattlePlan(input, true);
 }
 
@@ -217,8 +229,10 @@ function runBattlePlan(
     rosters.attacker = rosters.attacker.map((entry) => {
       const state = initialPartyState[entry.id];
       if (!state) return entry;
-      if (state.item !== entry.combatant.item) {
-        throw new Error(`Held item changed for ${entry.label} between battles.`);
+      if (state.item !== entry.combatant.item && state.item !== undefined) {
+        throw new Error(
+          `Held item changed for ${entry.label} between battles.`,
+        );
       }
       return {
         ...entry,
@@ -239,6 +253,12 @@ function runBattlePlan(
   };
   const hpById = new Map<string, BattlePlanHpRange>();
   const consumedItems = new Set<string>();
+  const itemsById = new Map(
+    [...rosters.attacker, ...rosters.defender].map((entry) => [
+      entry.id,
+      entry.combatant.item,
+    ]),
+  );
   // Items eaten on some damage rolls but not all of them.
   const maybeConsumedItems = new Set<string>();
   // Keep the still-held outcomes separate so a previous heal cannot trigger again.
@@ -247,12 +267,15 @@ function runBattlePlan(
     { alive?: BattlePlanHpRange; fainted: boolean }
   >();
   const flinchedIds = new Set<string>();
-  const traps = new Map<string, {
-    sourceId: string;
-    move: string;
-    minTurns: number;
-    maxTurns: number;
-  }>();
+  const traps = new Map<
+    string,
+    {
+      sourceId: string;
+      move: string;
+      minTurns: number;
+      maxTurns: number;
+    }
+  >();
   const clearTrapsOnSwitch = (id: string) => {
     traps.delete(id);
     for (const [targetId, trap] of traps) {
@@ -279,7 +302,8 @@ function runBattlePlan(
   const maxHpById = new Map<string, number>();
   for (const side of ['attacker', 'defender'] as const) {
     for (const entry of rosters[side]) {
-      const state = side === 'attacker' ? initialPartyState?.[entry.id] : undefined;
+      const state =
+        side === 'attacker' ? initialPartyState?.[entry.id] : undefined;
       hpById.set(
         entry.id,
         state?.hp ??
@@ -324,7 +348,8 @@ function runBattlePlan(
   const typeOverridesById = new Map<string, BattleCombatant['types']>();
   for (const side of ['attacker', 'defender'] as const) {
     for (const entry of rosters[side]) {
-      const state = side === 'attacker' ? initialPartyState?.[entry.id] : undefined;
+      const state =
+        side === 'attacker' ? initialPartyState?.[entry.id] : undefined;
       statusById.set(entry.id, state ? state.status : entry.combatant.status);
       toxicCounterById.set(entry.id, state ? 0 : entry.combatant.toxicCounter);
       typesById.set(entry.id, entry.combatant.types);
@@ -341,7 +366,7 @@ function runBattlePlan(
     typesById.get(entry.id) ?? entry.combatant.types;
 
   const heldItem = (entry: BattlePlanRosterEntry) =>
-    consumedItems.has(entry.id) ? undefined : entry.combatant.item;
+    consumedItems.has(entry.id) ? undefined : itemsById.get(entry.id);
   const isBerry = (item: string | undefined) =>
     Boolean(item && items?.get(toID(item))?.isBerry);
   const sideOf = (entry: BattlePlanRosterEntry): BattlePlanActor =>
@@ -405,12 +430,8 @@ function runBattlePlan(
     const targetItemActive =
       targetAbility !== 'Klutz' && !currentField.isMagicRoom;
     if (
-      (generation >= 3 &&
-        targetAbility === 'Shield Dust' &&
-        !moldBreaker) ||
-      (generation >= 9 &&
-        targetItemActive &&
-        targetItem === 'Covert Cloak') ||
+      (generation >= 3 && targetAbility === 'Shield Dust' && !moldBreaker) ||
+      (generation >= 9 && targetItemActive && targetItem === 'Covert Cloak') ||
       (!moldBreaker &&
         (['Clear Body', 'White Smoke', 'Full Metal Body'].includes(
           targetAbility ?? '',
@@ -418,19 +439,13 @@ function runBattlePlan(
           (generation >= 6 &&
             targetAbility === 'Flower Veil' &&
             target.combatant.types.includes('Grass')))) ||
-      (generation >= 9 &&
-        targetItemActive &&
-        targetItem === 'Clear Amulet')
+      (generation >= 9 && targetItemActive && targetItem === 'Clear Amulet')
     ) {
       return;
     }
 
     const actualStages =
-      targetAbility === 'Contrary'
-        ? 1
-        : targetAbility === 'Simple'
-          ? -2
-          : -1;
+      targetAbility === 'Contrary' ? 1 : targetAbility === 'Simple' ? -2 : -1;
     const previous = getBoosts(target)[stat] ?? 0;
     boostStat(target, stat, actualStages);
     const change = (getBoosts(target)[stat] ?? 0) - previous;
@@ -451,7 +466,9 @@ function runBattlePlan(
     }
     if (targetItemActive && targetItem === 'White Herb') {
       const restored = { ...getBoosts(target) };
-      for (const boostedStat of Object.keys(restored) as (keyof BattleStatBoosts)[]) {
+      for (const boostedStat of Object.keys(
+        restored,
+      ) as (keyof BattleStatBoosts)[]) {
         if ((restored[boostedStat] ?? 0) < 0) restored[boostedStat] = 0;
       }
       boostsById.set(target.id, restored);
@@ -731,9 +748,11 @@ function runBattlePlan(
     | 'field'
     | 'statuses'
     | 'items'
+    | 'heldItems'
     | 'eatenBerries'
     | 'unburdenActive'
     | 'boosts'
+    | 'types'
     | 'maxHp'
     | 'itemEvents'
     | 'healing'
@@ -915,20 +934,42 @@ function runBattlePlan(
         if (hp.max > 0) {
           const trap = traps.get(entry.id);
           if (trap) {
-            const source = getActiveEntry(side === 'attacker' ? 'defender' : 'attacker');
-            if (!source || source.id !== trap.sourceId || getHp(source).max === 0) {
+            const source = getActiveEntry(
+              side === 'attacker' ? 'defender' : 'attacker',
+            );
+            if (
+              !source ||
+              source.id !== trap.sourceId ||
+              getHp(source).max === 0
+            ) {
               traps.delete(entry.id);
             } else {
               if (getHp(source).min === 0) trap.minTurns = 0;
               if (entry.combatant.ability !== 'Magic Guard') {
-                const bindingBand = heldItem(source) === 'Binding Band' &&
-                  source.combatant.ability !== 'Klutz' && !currentField.isMagicRoom;
-                const divisor = generation > 5 ? (bindingBand ? 6 : 8) : (bindingBand ? 8 : 16);
-                const amount = Math.max(1, Math.floor(maxHpById.get(entry.id)! / divisor));
+                const bindingBand =
+                  heldItem(source) === 'Binding Band' &&
+                  source.combatant.ability !== 'Klutz' &&
+                  !currentField.isMagicRoom;
+                const divisor =
+                  generation > 5 ? (bindingBand ? 6 : 8) : bindingBand ? 8 : 16;
+                const amount = Math.max(
+                  1,
+                  Math.floor(maxHpById.get(entry.id)! / divisor),
+                );
                 const certain = trap.minTurns > 0;
-                hpById.set(entry.id, createHpRange(hp.min - amount, hp.max - (certain ? amount : 0)));
+                hpById.set(
+                  entry.id,
+                  createHpRange(
+                    hp.min - amount,
+                    hp.max - (certain ? amount : 0),
+                  ),
+                );
                 updateUnconsumedHp(entry, (heldHp) =>
-                  createHpRange(heldHp.min - amount, heldHp.max - (certain ? amount : 0)));
+                  createHpRange(
+                    heldHp.min - amount,
+                    heldHp.max - (certain ? amount : 0),
+                  ),
+                );
                 (seedParts[side] ??= []).push({
                   source: certain ? trap.move : `${trap.move} (possibly)`,
                   amount,
@@ -948,7 +989,7 @@ function runBattlePlan(
             canEat(entry) &&
             curesStatus(heldItem(entry), currentStatus)
           ) {
-            curedBy = `${entry.combatant.item} (cures ${currentStatus})`;
+            curedBy = `${heldItem(entry)} (cures ${currentStatus})`;
             statusById.set(entry.id, undefined);
             toxicCounterById.set(entry.id, 0);
             markConsumed(entry, true);
@@ -1020,17 +1061,18 @@ function runBattlePlan(
               );
             }
           }
+          const healingItem = heldItem(entry);
           const healed = eatHpBerry(entry);
           if (healed > 0) {
             tick.parts = [
               ...tick.parts,
               {
-                source: entry.combatant.item!,
+                source: healingItem!,
                 amount: -healed,
-                berry: isBerry(entry.combatant.item),
+                berry: isBerry(healingItem),
               },
             ];
-            tick.sources = [...tick.sources, entry.combatant.item!];
+            tick.sources = [...tick.sources, healingItem!];
           }
         }
         const seededParts = seedParts[side] ?? [];
@@ -1062,6 +1104,35 @@ function runBattlePlan(
     }
 
     if (action.type === 'state') {
+      if (action.itemChanges) {
+        for (const [id, item] of Object.entries(action.itemChanges)) {
+          const entry = rosters.attacker.find(
+            (candidate) => candidate.id === id,
+          );
+          if (!entry || action.actor !== 'attacker') {
+            return {
+              action,
+              damage: createHpRange(0, 0),
+              cumulativeDamage,
+              attackerHp,
+              defenderHp,
+              targetHp: defenderHp,
+              targetMaxHp: 0,
+              isKo: false,
+              error: `Unable to assign an item to ${id}.`,
+            };
+          }
+          itemsById.set(id, item);
+          consumedItems.delete(id);
+          maybeConsumedItems.delete(id);
+          unconsumedHp.delete(id);
+          recyclableItems.delete(id);
+          if (item) unburdenActive.delete(id);
+          stepEvents.push(
+            `${entry.label}: ${item ? `given ${item}` : 'item removed'}`,
+          );
+        }
+      }
       if (action.weather) {
         currentField = {
           ...currentField,
@@ -1208,35 +1279,56 @@ function runBattlePlan(
       if (nextEntry.id !== activeEntry.id)
         applyIntimidate(nextEntry, targetEntry);
       const incoming = liveCombatant(nextEntry, getHp(nextEntry));
-      const itemActive = !currentField.isMagicRoom && incoming.ability !== 'Klutz';
+      const itemActive =
+        !currentField.isMagicRoom && incoming.ability !== 'Klutz';
       if (
         generation >= 6 &&
         nextEntry.id !== activeEntry.id &&
         currentField[sideKey].isStickyWeb &&
-        !(generation >= 8 && itemActive && incoming.item === 'Heavy-Duty Boots') &&
-        isBattleGrounded({ generation, combatant: incoming, field: currentField })
+        !(
+          generation >= 8 &&
+          itemActive &&
+          incoming.item === 'Heavy-Duty Boots'
+        ) &&
+        isBattleGrounded({
+          generation,
+          combatant: incoming,
+          field: currentField,
+        })
       ) {
         const ability = incoming.ability;
-        const blocked = ['Clear Body', 'White Smoke', 'Full Metal Body'].includes(ability ?? '') ||
+        const blocked =
+          ['Clear Body', 'White Smoke', 'Full Metal Body'].includes(
+            ability ?? '',
+          ) ||
           (ability === 'Flower Veil' && incoming.types.includes('Grass')) ||
           (generation >= 9 && itemActive && incoming.item === 'Clear Amulet');
         if (!blocked || ability === 'Contrary') {
-          const stages = ability === 'Contrary' ? 1 : ability === 'Simple' ? -2 : -1;
+          const stages =
+            ability === 'Contrary' ? 1 : ability === 'Simple' ? -2 : -1;
           const previous = getBoosts(nextEntry).spe ?? 0;
           boostStat(nextEntry, 'spe', stages);
           const change = (getBoosts(nextEntry).spe ?? 0) - previous;
           if (change !== 0) {
-            stepEvents.push(`${nextEntry.label}: Sticky Web changed Speed ${signed(change)}`);
-            if (change < 0 && ability === 'Defiant') boostStat(nextEntry, 'atk', 2);
-            if (change < 0 && ability === 'Competitive') boostStat(nextEntry, 'spa', 2);
+            stepEvents.push(
+              `${nextEntry.label}: Sticky Web changed Speed ${signed(change)}`,
+            );
+            if (change < 0 && ability === 'Defiant')
+              boostStat(nextEntry, 'atk', 2);
+            if (change < 0 && ability === 'Competitive')
+              boostStat(nextEntry, 'spa', 2);
             if (change < 0 && itemActive && incoming.item === 'White Herb') {
               const restored = { ...getBoosts(nextEntry) };
-              for (const stat of Object.keys(restored) as (keyof BattleStatBoosts)[]) {
+              for (const stat of Object.keys(
+                restored,
+              ) as (keyof BattleStatBoosts)[]) {
                 if ((restored[stat] ?? 0) < 0) restored[stat] = 0;
               }
               boostsById.set(nextEntry.id, restored);
               markConsumed(nextEntry, true);
-              stepEvents.push(`${nextEntry.label}: White Herb restored lowered stats`);
+              stepEvents.push(
+                `${nextEntry.label}: White Herb restored lowered stats`,
+              );
             }
           }
         }
@@ -1451,20 +1543,32 @@ function runBattlePlan(
       statDrop &&
       generation >= statDrop.generation &&
       damage.max > 0 &&
-      nextTargetHp.min > 0 &&
+      nextTargetHp.max > 0 &&
       !action.move.useZ &&
       !action.move.useMax
     ) {
       applyMoveStatDrop(activeEntry, targetEntry, statDrop.stat);
     }
     if (
-      generation !== 1 && partialTrappingMoves.has(action.move.name) &&
-      !action.move.useZ && !action.move.useMax && damage.max > 0 &&
-      nextTargetHp.max > 0 && !traps.has(targetEntry.id)
+      generation !== 1 &&
+      partialTrappingMoves.has(action.move.name) &&
+      !action.move.useZ &&
+      !action.move.useMax &&
+      damage.max > 0 &&
+      nextTargetHp.max > 0 &&
+      !traps.has(targetEntry.id)
     ) {
-      const gripClaw = heldItem(activeEntry) === 'Grip Claw' &&
-        actingCombatant.ability !== 'Klutz' && !currentField.isMagicRoom;
-      const minTurns = gripClaw ? (generation >= 5 ? 7 : 5) : (generation >= 5 ? 4 : 2);
+      const gripClaw =
+        heldItem(activeEntry) === 'Grip Claw' &&
+        actingCombatant.ability !== 'Klutz' &&
+        !currentField.isMagicRoom;
+      const minTurns = gripClaw
+        ? generation >= 5
+          ? 7
+          : 5
+        : generation >= 5
+          ? 4
+          : 2;
       const maxTurns = gripClaw ? minTurns : 5;
       traps.set(targetEntry.id, {
         sourceId: activeEntry.id,
@@ -1563,28 +1667,34 @@ function runBattlePlan(
       }
     }
     if (action.move.name === 'Sticky Web' && generation >= 6) {
-      const bounced = targetCombatant.ability === 'Magic Bounce' &&
-        !['Mold Breaker', 'Teravolt', 'Turboblaze'].includes(actingCombatant.ability ?? '');
+      const bounced =
+        targetCombatant.ability === 'Magic Bounce' &&
+        !['Mold Breaker', 'Teravolt', 'Turboblaze'].includes(
+          actingCombatant.ability ?? '',
+        );
       const affectedActor = bounced ? actor : targetActor;
-      const sideKey = affectedActor === 'attacker' ? 'attackerSide' : 'defenderSide';
-      currentField = { ...currentField, [sideKey]: { ...currentField[sideKey], isStickyWeb: true } };
+      const sideKey =
+        affectedActor === 'attacker' ? 'attackerSide' : 'defenderSide';
+      currentField = {
+        ...currentField,
+        [sideKey]: { ...currentField[sideKey], isStickyWeb: true },
+      };
     }
     if (action.move.name === 'Soak' && generation >= 5 && !action.move.useMax) {
       const targetSide =
         targetActor === 'attacker' ? 'attackerSide' : 'defenderSide';
-      const soakFailure =
-        currentField[targetSide].isProtected
-          ? 'blocked by Protect'
-          : targetEntry.combatant.isTerastallized
-            ? 'the target has Terastallized'
-            : ['Multitype', 'RKS System'].includes(
-                  effectiveAbility(targetEntry) ?? '',
-                )
-              ? 'the target cannot have its type changed'
-              : getTypes(targetEntry).length === 1 &&
-                  getTypes(targetEntry)[0] === 'Water'
-                ? 'the target is already pure Water-type'
-                : undefined;
+      const soakFailure = currentField[targetSide].isProtected
+        ? 'blocked by Protect'
+        : targetEntry.combatant.isTerastallized
+          ? 'the target has Terastallized'
+          : ['Multitype', 'RKS System'].includes(
+                effectiveAbility(targetEntry) ?? '',
+              )
+            ? 'the target cannot have its type changed'
+            : getTypes(targetEntry).length === 1 &&
+                getTypes(targetEntry)[0] === 'Water'
+              ? 'the target is already pure Water-type'
+              : undefined;
       if (soakFailure) {
         stepEvents.push(
           `${targetEntry.label}: Soak failed because ${soakFailure}`,
@@ -1820,7 +1930,7 @@ function runBattlePlan(
       ]),
       items: Object.fromEntries(
         [...rosters.attacker, ...rosters.defender]
-          .filter((entry) => entry.combatant.item)
+          .filter((entry) => itemsById.get(entry.id))
           .map((entry) => [
             entry.id,
             consumedItems.has(entry.id)
@@ -1830,6 +1940,7 @@ function runBattlePlan(
                 : 'held',
           ]),
       ),
+      heldItems: Object.fromEntries(itemsById),
       unburdenActive: Object.fromEntries(
         [...rosters.attacker, ...rosters.defender]
           .filter((entry) => entry.combatant.ability === 'Unburden')
@@ -1837,6 +1948,9 @@ function runBattlePlan(
       ),
       boosts: Object.fromEntries(
         Array.from(boostsById, ([id, value]) => [id, { ...value }]),
+      ),
+      types: Object.fromEntries(
+        Array.from(typesById, ([id, value]) => [id, [...value]]),
       ),
       maxHp: {
         attacker: maxHpById.get(activeIds.attacker) ?? 0,
@@ -1852,7 +1966,7 @@ function runBattlePlan(
             hp: { ...getHp(entry) },
             maxHp: maxHpById.get(entry.id),
             status: statusById.get(entry.id),
-            item: entry.combatant.item,
+            item: itemsById.get(entry.id),
             itemState: consumedItems.has(entry.id)
               ? 'consumed'
               : maybeConsumedItems.has(entry.id)

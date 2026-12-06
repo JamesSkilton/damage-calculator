@@ -58,6 +58,8 @@ export interface BattlePlanStateAction {
   terrain?: BattleTerrain | 'none';
   /** Absolute stat stages (-6..6) to set on the active Pokémon; unlisted stats are unchanged. Reset on switch-out. */
   boosts?: BattleStatBoosts;
+  /** Item assignments made at this point in the plan, indexed by attacker roster ID. */
+  itemChanges?: Readonly<Record<string, string | undefined>>;
 }
 
 /** Applies end-of-turn residual effects to both active Pokémon. */
@@ -137,6 +139,8 @@ export interface BattlePlanStepResult {
   statuses: Readonly<Record<string, BattleStatusName | undefined>>;
   /** Held item state per roster id (only for Pokémon holding one) after this step. */
   items: Readonly<Record<string, BattlePlanItemState>>;
+  /** Item names at this step, including items consumed during the battle. */
+  heldItems: Readonly<Record<string, string | undefined>>;
   /** Whether each Pokémon has eaten a Berry, including uncertain damage-roll outcomes. */
   eatenBerries: Readonly<Record<string, 'yes' | 'maybe'>>;
   /** Pokémon whose Unburden speed boost is active after this step. */
@@ -147,6 +151,8 @@ export interface BattlePlanStepResult {
   healing: readonly BattlePlanHealing[];
   /** Stat stages per roster id in effect after this step. */
   boosts: Readonly<Record<string, BattleStatBoosts>>;
+  /** Current types per roster id, including in-battle type changes. */
+  types: Readonly<Record<string, BattleCombatant['types']>>;
   /** Max HP of each side's active Pokémon once known (0 until a calculation reveals it). */
   maxHp: Readonly<Record<BattlePlanActor, number>>;
   activePokemonId?: string;

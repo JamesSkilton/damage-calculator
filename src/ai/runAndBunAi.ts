@@ -25,6 +25,7 @@ export interface RunAndBunAiContext {
   playerMaxHp: number;
   playerSpeed: number;
   playerAbility?: string;
+  playerTypes?: readonly string[];
   playerStatus?: string;
   /** Categories of the player's known moves. */
   playerMoveCategories: readonly AiMoveCategory[];

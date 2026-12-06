@@ -600,6 +600,20 @@ export function graphFor(move: AiMove): Node[] | undefined {
         ({ context }) => Boolean(context.playerStatus),
         [never('Target already has a status')],
       ),
+      ...(poison.has(name)
+        ? [
+            condition(
+              'Player immune to poison?',
+              ({ context }) =>
+                context.aiAbility !== 'Corrosion' &&
+                (context.playerTypes?.some((type) =>
+                  ['Poison', 'Steel'].includes(type),
+                ) ??
+                  false),
+              [never('Target is immune to poison')],
+            ),
+          ]
+        : []),
       ...(paralysis.has(name)
         ? [
             condition(
