@@ -43,6 +43,7 @@ import { recordDecision } from './autoPlanTrace';
 const BEAM_WIDTH = 3;
 const SETUP_BEAM_WIDTH = 2;
 const MAX_ZERO_RISK_POLICY_NODES = 500;
+const MAX_CHIP_TURNS = 2;
 type Line = AutoPlanLine;
 
 export function searchWithItem(
@@ -75,28 +76,36 @@ export function searchWithItem(
     field,
     damagingMoves,
     input.defenderMoves,
+    Boolean(input.simulationHistory),
   );
 
+  const history = input.simulationHistory;
+  const historyResults = history ? buildBattlePlanResults(history) : [];
   const simulate = (actions: BattlePlanAction[]) =>
-    buildBattlePlanResults({
-      generation,
-      attacker,
-      defender: input.defender,
-      field,
-      actions,
-      attackerRoster,
-      defenderRoster: input.defenderRoster,
-      attackerRosterId: input.attackerRosterId,
-      defenderRosterId: input.defenderRosterId,
-      initialPartyState: input.initialPartyState,
-    });
+    history
+      ? buildBattlePlanResults({
+          ...history,
+          actions: [...history.actions, ...actions],
+        }).slice(history.actions.length)
+      : buildBattlePlanResults({
+          generation,
+          attacker,
+          defender: input.defender,
+          field,
+          actions,
+          attackerRoster,
+          defenderRoster: input.defenderRoster,
+          attackerRosterId: input.attackerRosterId,
+          defenderRosterId: input.defenderRosterId,
+          initialPartyState: input.initialPartyState,
+        });
 
   const live = (
     entry: BattlePlanRosterEntry,
     side: 'attacker' | 'defender',
     line: Line,
   ): BattleCombatant => {
-    const last = line.results.at(-1);
+    const last = line.results.at(-1) ?? historyResults.at(-1);
     const hp = last
       ? side === 'attacker'
         ? last.attackerHp.max
@@ -111,8 +120,17 @@ export function searchWithItem(
           : (input.initialPartyState?.[entry.id]?.status ??
             entry.combatant.status),
       boosts: last?.boosts[entry.id] ?? entry.combatant.boosts,
+      types: last?.types[entry.id] ?? entry.combatant.types,
+      abilityOn:
+        entry.combatant.ability === 'Unburden' && last
+          ? (last.unburdenActive[entry.id] ?? false)
+          : entry.combatant.abilityOn,
       item:
-        last?.items[entry.id] === 'consumed' ? undefined : entry.combatant.item,
+        last?.items[entry.id] === 'consumed'
+          ? undefined
+          : last && entry.id in last.heldItems
+            ? last.heldItems[entry.id]
+            : entry.combatant.item,
     };
   };
   const speedOf = (
@@ -139,8 +157,12 @@ export function searchWithItem(
       playerMoves: input.attackerMoves,
       firstTurnOut:
         (input.defenderFirstTurnOut ?? true) && line.actions.length === 0,
-      berry: last?.eatenBerries[defenderEntry.id] ?? 'no',
+      berry:
+        last?.eatenBerries[defenderEntry.id] ??
+        historyResults.at(-1)?.eatenBerries[defenderEntry.id] ??
+        'no',
       useRunAndBunAi: input.useRunAndBunAi,
+      useCurrentTypes: Boolean(history),
     });
     return selectDefenderMoves(ranked, input.safety);
   };
@@ -547,6 +569,7 @@ export function searchWithItem(
         sleepServed: false,
         setupUsed: 0,
         statusUsed: false,
+        lockedMove: input.attackerLockedMove,
       },
       1,
     );
@@ -578,11 +601,14 @@ export function searchWithItem(
       sleepServed: false,
       setupUsed: 0,
       statusUsed: false,
+      lockedMove: input.attackerLockedMove,
       confusionTurns: 0,
     },
   ];
   let best: Candidate | undefined;
   let fallback: Line | undefined;
+  let chipLine: Line | undefined;
+  let chipTurn = 0;
   let bestTrace: AutoPlanDecisionTraceEntry | undefined;
   let fallbackTrace: AutoPlanDecisionTraceEntry | undefined;
   const branchTraces = new Map<Line, AutoPlanDecisionTraceEntry>();
@@ -684,6 +710,20 @@ export function searchWithItem(
         } else {
           next.push(child);
           if (branch) branchTraces.set(child, branch);
+          if (
+            input.allowChip &&
+            turn <= MAX_CHIP_TURNS &&
+            child.setupUsed === 0 &&
+            !child.statusUsed &&
+            child.results.every((step) => step.attackerHp.min > 0) &&
+            (!chipLine ||
+              lastDefenderHp(child) < lastDefenderHp(chipLine) ||
+              (lastDefenderHp(child) === lastDefenderHp(chipLine) &&
+                lastAttackerHp(child) > lastAttackerHp(chipLine)))
+          ) {
+            chipLine = child;
+            chipTurn = turn;
+          }
         }
       }
     }
@@ -753,6 +793,23 @@ export function searchWithItem(
     input.attacker.item,
   );
   const retainedCandidates = new Set(candidates);
+  if (chipLine) {
+    const chipRisk = estimateLineFaintProbability(
+      input,
+      chipLine,
+      input.attackerRosterId,
+    );
+    candidates.push({
+      attackerId: input.attackerRosterId,
+      item,
+      line: chipLine,
+      outcome: 'no-ko',
+      turns: chipTurn,
+      faintProbability: chipRisk.probability,
+      hpDistribution: chipRisk.hpDistribution,
+      chip: true,
+    });
+  }
   for (const [candidate, candidateTrace] of candidateTraces) {
     if (!retainedCandidates.has(candidate)) {
       candidateTrace.status = 'rejected';
@@ -809,6 +866,7 @@ export function planSegment(
   let best: Candidate | undefined;
   let bestItemTrace: AutoPlanDecisionTraceEntry | undefined;
   const found: Candidate[] = [];
+  const chips: Candidate[] = [];
   for (const item of candidates) {
     const itemCandidates = searchWithItem(
       input,
@@ -819,8 +877,9 @@ export function planSegment(
       trace,
       topK,
     );
-    const candidate = itemCandidates[0];
-    found.push(...itemCandidates);
+    const candidate = itemCandidates.find((entry) => !entry.chip);
+    chips.push(...itemCandidates.filter((entry) => entry.chip));
+    found.push(...itemCandidates.filter((entry) => !entry.chip));
     const candidateCost = matchupCost(candidate);
     const entry = recordDecision(
       trace,
@@ -855,5 +914,5 @@ export function planSegment(
     bestItemTrace.status = 'considered';
     bestItemTrace.reason = 'Retained as an alternate distinct matchup outcome.';
   }
-  return results;
+  return [...results, ...chips];
 }

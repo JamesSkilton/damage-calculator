@@ -1,5 +1,6 @@
 import type {
   AutoPlanDecisionTraceEntry,
+  AutoPlanProgress,
   AutoPlanResult,
   AutoPlanSafety,
   FullAutoPlanInput,
@@ -9,7 +10,10 @@ import {
   buildFullAutoPlanAtSafety,
 } from './autoPlanBattleSearch';
 import { compareCosts } from './autoPlanCandidates';
-import { optimizeFullBattleLoadout } from './autoPlanLoadout';
+import {
+  fullPlanLoadoutReplanLimit,
+  optimizeFullBattleLoadout,
+} from './autoPlanLoadout';
 import { safetyTierLabel, unknownOpponentInfo } from './autoPlanMoves';
 import { getRiskSourcesFromTrace } from './autoPlanNotes';
 import {
@@ -44,7 +48,10 @@ function wideningBeamWidths(requested: number): number[] {
  * the AI's replacement is predicted after each KO.
  * Held items are prepared before the fight and optimized against the full opponent sequence.
  */
-export function buildFullAutoPlan(input: FullAutoPlanInput): AutoPlanResult {
+export function buildFullAutoPlan(
+  input: FullAutoPlanInput,
+  onProgress?: (progress: AutoPlanProgress) => void,
+): AutoPlanResult {
   const requested = input.safety ?? 'any';
   const requestedTiers: AutoPlanSafety[] =
     requested === 'crit-safe'
@@ -63,29 +70,58 @@ export function buildFullAutoPlan(input: FullAutoPlanInput): AutoPlanResult {
     ? Math.max(1, Math.min(10, Math.floor(input.beamWidth!)))
     : 3;
   const beamWidths = wideningBeamWidths(requestedWidth);
+  const checksPerTier = beamWidths.length + fullPlanLoadoutReplanLimit(input);
+  const total = tiers.length * checksPerTier;
+  let completed = 0;
+  let skipped = 0;
+  const report = (message: string) =>
+    onProgress?.({ message, completed, skipped, total });
+  report('Preparing search');
   const nodeBudgetPerWidth = Math.max(
     1,
     Math.floor(MAX_FULL_PLAN_SEARCH_NODES / beamWidths.length),
   );
   let last: AutoPlanResult | undefined;
   const attemptedTrace: AutoPlanDecisionTraceEntry[] = [];
-  for (const tier of tiers) {
+  for (const [tierIndex, tier] of tiers.entries()) {
     let bestForTier: AutoPlanResult | undefined;
     for (const width of beamWidths) {
       const planInput = { ...input, safety: tier, beamWidth: width };
+      const reportStage = (stage: string) =>
+        report(`${safetyTierLabel(tier)}, search width ${width}: ${stage}`);
+      const completedBeforeWidth = completed;
+      const completeCheck = () => {
+        completed += 1;
+        reportStage('search check complete');
+      };
+      reportStage('preparing matchups');
       const plan =
-        width === requestedWidth
+        width === requestedWidth &&
+        (input.continuationActions === undefined ||
+          input.allowContinuationSetupChanges)
           ? optimizeFullBattleLoadout(
               planInput,
               nodeBudgetPerWidth,
               buildFullAutoPlanAtSafety,
+              reportStage,
+              completeCheck,
             )
           : buildFullAutoPlanAtSafety(
               planInput,
               nodeBudgetPerWidth,
               new Map(),
               new Map(),
+              reportStage,
             );
+      if (width === requestedWidth) {
+        skipped +=
+          1 +
+          fullPlanLoadoutReplanLimit(input) -
+          (completed - completedBeforeWidth);
+      } else {
+        completeCheck();
+      }
+      reportStage('search checks settled');
       last = plan;
       attemptedTrace.push(...(plan.decisionTrace ?? []));
       if (!bestForTier || comparePlanSearchResults(plan, bestForTier) < 0) {
@@ -103,7 +139,7 @@ export function buildFullAutoPlan(input: FullAutoPlanInput): AutoPlanResult {
         ),
         ...riskSources,
       ];
-      return {
+      const result = {
         ...plan,
         decisionTrace: attemptedTrace,
         safetyTierAchieved: tier,
@@ -130,6 +166,9 @@ export function buildFullAutoPlan(input: FullAutoPlanInput): AutoPlanResult {
               ]),
         ],
       };
+      skipped += (tiers.length - tierIndex - 1) * checksPerTier;
+      report('Search complete');
+      return result;
     }
   }
   return last!;
