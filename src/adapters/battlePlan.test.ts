@@ -317,6 +317,72 @@ describe('battle plan adapter', () => {
     expect(nextMove.boosts['initial-defender'].spe).toBe(-1);
   });
 
+  it('accumulates Speed drops across turns', () => {
+    const team = createTeamDraft(9);
+    const move = {
+      name: 'Bulldoze',
+      isCrit: false,
+      hits: 1,
+      isStellarFirstUse: false,
+      timesUsed: 1,
+    };
+    const results = buildBattlePlanResults({
+      generation: 9,
+      ...team,
+      field: createBattleFieldDraft(9),
+      actions: [
+        { id: 'first', actor: 'attacker', type: 'move', move },
+        { id: 'end', actor: 'attacker', type: 'end-turn' },
+        { id: 'second', actor: 'attacker', type: 'move', move },
+      ],
+    });
+
+    expect(results[0].boosts['initial-defender'].spe).toBe(-1);
+    expect(results[2].boosts['initial-defender'].spe).toBe(-2);
+  });
+
+  it('keeps the Speed drop on surviving rolls when a hit can KO', () => {
+    const team = createTeamDraft(9);
+    const move = {
+      name: 'Bulldoze',
+      isCrit: false,
+      hits: 1,
+      isStellarFirstUse: false,
+      timesUsed: 1,
+    };
+    const base = {
+      generation: 9 as const,
+      ...team,
+      field: createBattleFieldDraft(9),
+    };
+    const hit = {
+      id: 'hit',
+      actor: 'attacker' as const,
+      type: 'move' as const,
+      move,
+    };
+    const [probe] = buildBattlePlanResults({ ...base, actions: [hit] });
+    const results = buildBattlePlanResults({
+      ...base,
+      actions: [
+        {
+          id: 'hp',
+          actor: 'defender',
+          type: 'state',
+          hp: probe.damage.min + probe.damage.max,
+        },
+        hit,
+        { id: 'end', actor: 'attacker', type: 'end-turn' },
+        { ...hit, id: 'second' },
+      ],
+    });
+
+    expect(results[1].boosts['initial-defender'].spe).toBe(-1);
+    expect(results[3].defenderHp.min).toBe(0);
+    expect(results[3].defenderHp.max).toBeGreaterThan(0);
+    expect(results[3].boosts['initial-defender'].spe).toBe(-2);
+  });
+
   it('respects stat-drop immunity and Simple for damaging moves', () => {
     const team = createTeamDraft(9);
     const field = createBattleFieldDraft(9);
