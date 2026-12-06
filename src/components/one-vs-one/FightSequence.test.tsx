@@ -1,6 +1,12 @@
 // @vitest-environment jsdom
 
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -14,9 +20,11 @@ import {
 } from '../../import/pokemonSetStorage';
 import * as autoPlan from '../../adapters/autoPlan';
 import { buildSpeciesCatalog } from '../combatant/species/speciesCatalog';
+import { TestPlannerWorker } from '../battle-planner/testPlannerWorker';
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 function renderFirstRunAndBunFight(
@@ -150,7 +158,8 @@ describe('fight sequence', () => {
     unmount();
   });
 
-  it('adds an auto-planned box Pokémon to the saved party when there is room', () => {
+  it('adds an auto-planned box Pokémon to the saved party when there is room', async () => {
+    vi.stubGlobal('Worker', TestPlannerWorker);
     const makeSet = (id: string, species: string) => ({
       id,
       generation: 9 as const,
@@ -197,8 +206,11 @@ describe('fight sequence', () => {
     ).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Auto plan battle' }));
 
-    expect(loadPartyPokemonSetIds()).toEqual(['lead', 'box']);
+    await waitFor(() =>
+      expect(loadPartyPokemonSetIds()).toEqual(['lead', 'box']),
+    );
     fireEvent.click(screen.getByRole('button', { name: 'Auto plan battle' }));
+    await waitFor(() => expect(buildFullAutoPlan).toHaveBeenCalledTimes(2));
     expect(
       buildFullAutoPlan.mock.calls[1][0].attackerRoster.find(
         (entry) => entry.id === 'box',

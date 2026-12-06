@@ -1,0 +1,216 @@
+Littleroot Town [Surfing]: Squirtle 30%, Totodile 30%, Oshawott 20%, Sobble 20%
+Littleroot Town [Fishing]: Surskit 40%, Lotad 20%, Finneon 20%, Tympole 20%
+Route 101 [Grass]: Lillipup 20%, Bunnelby 20%, Buneary 10%, Skitty 10%, Zigzagoon-Galar 10%, Poochyena 10%, Starly 5%, Pidgey 5%, Litleo 5%, Deerling 4%, Deerling-A 1%
+Oldale Town [Grass]: Ponyta 30%, Growlithe 20%, Houndour 15%, Fletchling 10%, Sizzlipede 15%, Salandit 5%, Litleo 5%
+Route 103 [Grass]: Gossifleur 20%, Bounsweet 20%, Exeggcute 15%, Budew 15%, Seedot 15%, Lotad 10%, Deerling 4%, Deerling-S 1%
+Route 103 [Surfing]: Tentacruel 60%, Dragalge 20%, Lanturn 10%, Ludicolo 10%
+Route 103 [Fishing]: Tentacool 40%, Skrelp 30%, Chinchou 20%, Lotad 10%
+Route 102 [Grass]: Starly 30%, Pidgey 20%, Rookidee 20%, Fletchling 15%, Natu 10%, Abra 4%, Ralts 1%
+Route 102 [Surfing]: Golduck 60%, Octillery 20%, Floatzel 20%
+Route 102 [Fishing]: Surskit 40%, Psyduck 20%, Remoraid 20%, Carvanha 20%
+Petalburg City [Surfing]: Froakie 50%, Popplio 50%
+Petalburg City [Fishing]: Croagunk 30%, Shellos 24%, Surskit 20%, Tympole 15%, Lotad 10%, Shellos-East 1%
+Route 104 [Grass]: Paras 20%, Weedle 10%, Scatterbug 10%, Blipbug 10%, Sizzlipede 10%, Ekans 10%, Salandit 10%, Venipede 5%, Combee 5%, Yanma 5%, Ledyba 5%
+Route 104 [Surfing]: Gyarados 60%, Starmie 20%, Sharpedo 10%, Kingdra 10%
+Route 104 [Fishing]: Horsea 30%, Remoraid 20%, Buizel 20%, Krabby 20%, Clauncher 10%
+Dewford Town [Grass]: Tyrogue 20%, Timburr 20%, Makuhita 15%, Farfetch'd-Galar 10%, Mienfoo 10%, Pancham 10%, Meditite 5%, Stufful 5%, Croagunk 5%
+Dewford Town [Surfing]: Starmie 30%, Sharpedo 30%, Cloyster 30%, Wailord 10%
+Dewford Town [Fishing]: Remoraid 20%, Horsea 20%, Carvanha 10%, Spheal 20%, Chewtle 20%, Shellder 5%, Staryu 5%
+Route 107 [Surfing]: Seadra 30%, Kingdra 30%, Octillery 20%, Cloyster 10%, Wailord 10%
+Route 107 [Fishing]: Remoraid 40%, Horsea 40%, Carvanha 20%
+Route 106 [Surfing]: Sealeo 30%, Walrein 30%, Drednaw 20%, Starmie 10%, Wailord 10%
+Route 106 [Fishing]: Spheal 40%, Chewtle 40%, Shellder 10%, Staryu 10%
+Granite Cave > 1F [Grass]: Phanpy 30%, Cufant 20%, Rhyhorn 20%, Onix 10%, Aron 10%, Togedemaru 5%, Sandile 5%
+Granite Cave > B1F [Grass]: Cufant 30%, Geodude-Alola 20%, Dwebble 15%, Nosepass 10%, Togedemaru 10%, Amaura 10%, Sandshrew-Alola 5%
+Granite Cave > B2F [Grass]: Amaura 30%, Sandshrew-Alola 20%, Sneasel 15%, Snover 10%, Spheal 10%, Snorunt 5%, Swinub 5%, Bergmite 5%
+Granite Cave > B2F [Rock Smash]: Geodude-Alola 90%, Bergmite 10%
+Steven's Room [Grass]: Abra 20%, Hatenna 20%, Gligar 15%, Nosepass 10%, Magnemite 10%, Baltoy 10%, Dottler 5%, Meditite 5%, Drowzee 5%
+Route 109 [Surfing]: Wailord 40%, Drednaw 30%, Carracosta 30%
+Route 109 [Fishing]: Chewtle 30%, Tirtouga 30%, Krabby 10%, Corphish 10%, Clauncher 10%, Tentacool 5%, Tynamo 5%
+Slateport City [Surfing]: Anorith 30%, Lileep 30%, Slowpoke 20%, Slowbro 10%, Slowking 10%
+Slateport City [Fishing]: Horsea 40%, Remoraid 30%, Buizel 20%, Qwilfish 10%
+Route 110 [Grass]: Shinx 30%, Mareep 30%, Tynamo 20%, Yamper 10%, Electrike 10%
+Route 110 [Surfing]: Lanturn 60%, Eelektross 40%
+Route 110 [Fishing]: Tynamo 20%, Eelektrik 20%, Chinchou 30%, Tentacool 20%, Skrelp 5%, Seadra 5%
+Route 110 [Roaming]: Latias, Latios, Cresselia, Tornadus, Thundurus, Landorus, Enamorus
+Petalburg Woods [Grass]: Carnivine 30%, Shroomish 20%, Steenee 10%, Chikorita 10%, Bellsprout 10%, Gossifleur 5%, Paras 5%, Weepinbell 5%, Deerling 4%, Deerling-W 1%
+Rustboro City [Grass]: Rockruff 20%, Mudbray 15%, Phanpy 15%, Growlithe 10%, Houndour 10%, Meowth-Galar 10%, Togedemaru 10%, Herdier 5%, Stantler 5%
+Rustboro City [Gift]: Fossil Pokémon (revived at Devon Corp.)
+Rustboro City [Trade]: Growlithe-Hisui, Arcanine-Hisui
+Route 115 [Grass]: Gallade 30%, Gardevoir 30%, Lopunny 20%, Alakazam 5%, Altaria 5%, Gengar 5%, Greninja 5%
+Route 115 [Surfing]: Frillish 30%, Bruxish 30%, Jellicent 20%, Tentacruel 10%, Gyarados 10%
+Route 115 [Fishing]: Clamperl 40%, Krabby 10%, Corphish 10%, Shellder 10%, Clauncher 10%, Remoraid 10%, Qwilfish 5%, Basculin 4%, Basculin-BS 1%
+Route 116 [Grass]: Makuhita 20%, Tyrogue 20%, Munna 20%, Hatenna 15%, Zigzagoon-Galar 10%, Yanma 5%, Nidoran-F 5%, Nidoran-M 5%
+Rusturf Tunnel [Grass]: Teddiursa 20%, Trapinch 20%, Gligar 15%, Swinub 10%, Sandile 10%, Rockruff 10%, Geodude-Alola 5%, Roggenrola 10%
+Verdanturf Town [Grass]: Petilil 20%, Foongus 15%, Phanpy 10%, Mudbray 10%, Nidorina 10%, Nidorino 10%, Roselia 10%, Weepinbell 5%, Flaaffy 5%, Shroomish 4%, Breloom 1%
+Route 117 [Grass]: Pikachu 20%, Electrike 20%, Joltik 10%, Magnemite 10%, Togedemaru 10%, Toxel 10%, Meowth-Galar 5%, Yamper 5%, Luxio 5%, Flaaffy 5%
+Route 117 [Surfing]: Grimer-Alola 30%, Muk-Alola 50%, Lanturn 20%
+Route 117 [Fishing]: Tynamo 20%, Eelektrik 20%, Chinchou 30%, Stunfisk 15%, Palpitoad 10%, Grimer-Alola 5%
+Route 117 [Roaming]: Latias, Latios, Cresselia, Tornadus, Thundurus, Landorus, Enamorus
+Route 111 [Grass]: Vibrava 20%, Donphan 10%, Drilbur 10%, Onix 10%, Boldore 10%, Dwebble 10%, Maractus 10%, Trapinch 5%, Krokorok 10%, Excadrill 4%, Krookodile 1%
+Route 111 [Surfing]: Seismitoad 30%, Gastrodon 30%, Toxicroak 20%, Stunfisk 20%
+Route 111 [Fishing]: Shellos 40%, Tympole 20%, Palpitoad 10%, Stunfisk 15%, Croagunk 10%, Chinchou 5%
+Route 111 [Rock Smash]: Roggenrola 60%, Geodude-Alola 30%, Dwebble 10%
+Route 111 [Roaming]: Latias, Latios, Cresselia, Tornadus, Thundurus, Landorus, Enamorus
+Route 118 [Grass]: Swablu 20%, Altaria 10%, Kangaskhan 20%, Beedrill 20%, Absol 10%, Araquanid 10%, Galvantula 5%, Carnivine 5%
+Route 118 [Surfing]: Qwilfish 30%, Tentacruel 30%, Araquanid 20%, Gyarados 20%
+Route 118 [Fishing]: Tentacool 40%, Qwilfish 15%, Dewpider 10%, Basculin 10%, Bruxish 10%, Skrelp 10%, Araquanid 5%
+Route 118 [Roaming]: Latias, Latios, Cresselia, Tornadus, Thundurus, Landorus, Enamorus
+Altering Cave [Grass]: Riolu 20%, Timburr 10%, Sandshrew-Alola 10%, Magnemite 10%, Bergmite 10%, Numel 10%, Porygon 10%, Gurdurr 5%, Sandslash-Alola 5%, Magneton 5%, Torkoal 5%
+Mirage Tower > 1F [Grass]: Drilbur 20%, Baltoy 20%, Lairon 20%, Skorupi 10%, Krokorok 10%, Excadrill 5%, Claydol 5%, Krookodile 5%, Solosis 4%, Duosion 1%
+Mirage Tower > 2F [Grass]: Baltoy 20%, Claydol 10%, Solosis 10%, Duosion 10%, Munna 10%, Musharna 10%, Mawile 10%, Nosepass 5%, Lairon 5%, Sigilyph 5%, Hattrem 4%, Hatterene 1%
+Mirage Tower > 3F [Grass]: Sigilyph 20%, Orbeetle 10%, Claydol 10%, Zubat 10%, Golbat 10%, Karrablast 10%, Shelmet 10%, Gliscor 5%, Galvantula 5%, Skorupi 5%, Noibat 4%, Noivern 1%
+Mirage Tower > 4F [Grass]: Zorua 20%, Zoroark 10%, Xatu 10%, Hattrem 10%, Sigilyph 10%, Absol 10%, Hypno 10%, Drapion 5%, Hatterene 5%, Kirlia 5%, Claydol 5%
+Route 113 [Grass]: Murkrow 20%, Stunky 10%, Skorupi 10%, Zoroark 10%, Koffing 10%, Houndoom 10%, Salazzle 10%, Skuntank 5%, Drapion 5%, Yanmega 5%, Toxel 4%, Toxtricity 1%
+Fallarbor Town [Grass]: Perrserker 20%, Copperajah 20%, Karrablast 15%, Snubbull 10%, Lairon 10%, Clefairy 10%, Granbull 5%, Azumarill 5%, Scyther 5%
+Desert Underpass [Grass]: Crustle 25%, Scolipede 20%, Nidoqueen 15%, Nidoking 15%, Drapion 10%, Skuntank 10%, Druddigon 5%
+Route 114 [Grass]: Cutiefly 20%, Ribombee 10%, Vespiquen 10%, Ledian 10%, Yanmega 10%, Staraptor 10%, Talonflame 10%, Corviknight 5%, Roserade 5%, Mudsdale 5%, Sirfetch'd 5%
+Route 114 [Surfing]: Slowbro 30%, Slowking 30%, Gyarados 20%, Clawitzer 10%, Kingler 10%
+Route 114 [Fishing]: Azumarill 30%, Araquanid 20%, Bruxish 20%, Magikarp 10%, Gyarados 10%, Slowpoke 5%, Marill 4%, Azurill 1%
+Route 114 [Rock Smash]: Geodude-Alola 60%, Graveler-Alola 40%
+Meteor Falls > 1F1 [Grass]: Rhydon 20%, Aggron 10%, Donphan 10%, Excadrill 10%, Gigalith 10%, Mamoswine 10%, Steelix 10%, Aurorus 5%, Clefable 5%, Ursaring 5%, Larvitar 4%, Pupitar 1%
+Meteor Falls > 1F1 [Surfing]: Armaldo 50%, Cradily 50%
+Meteor Falls > 1F1 [Fishing]: Magikarp 100%
+Meteor Falls > 1F2 [Grass]: Ursaluna 20%, Mawile 20%, Aggron 15%, Steelix 15%, Swampert 15%, Rhyperior 10%, Metagross 5%
+Meteor Falls > 1F2 [Surfing]: Gastrodon 30%, Seismitoad 30%, Swampert 20%, Armaldo 10%, Cradily 10%
+Meteor Falls > 1F2 [Fishing]: Anorith 30%, Lileep 30%, Kabuto 10%, Omanyte 10%, Tirtouga 10%, Feebas 5%, Magikarp 5%
+Meteor Falls > B1F1 [Grass]: Goodra-Hisui 20%, Garchomp 15%, Altaria 10%, Ampharos 10%, Clefable 10%, Kommo-o 10%, Ursaluna 10%, Aggron 5%, Steelix 5%, Tyranitar 5%
+Meteor Falls > B1F1 [Surfing]: Noivern 30%, Crobat 30%, Hydreigon 20%, Dragonite 20%
+Meteor Falls > B1F1 [Fishing]: Gyarados 20%, Milotic 20%, Dragonair 15%, Armaldo 10%, Cradily 10%, Kabutops 10%, Omastar 10%, Relicanth 5%
+Meteor Falls > B1F2 [Grass]: Dragapult 20%, Dragonite 20%, Goodra 20%, Hydreigon 20%, Salamence 20%
+Meteor Falls > B1F2 [Surfing]: Gyarados 30%, Milotic 30%, Dragapult 20%, Dragonite 20%
+Meteor Falls > B1F2 [Fishing]: Feebas 50%, Magikarp 50%
+Route 112 [Grass]: Arcanine 30%, Pyroar 20%, Rapidash 20%, Centiskorch 10%, Houndoom 5%, Salazzle 5%, Camerupt 5%, Koffing 4%, Weezing 1%
+Fiery Path [Grass]: Camerupt 30%, Torkoal 30%, Turtonator 20%, Weezing 10%, Magby 5%, Magmar 4%, Magmortar 1%
+Mt. Chimney [Grass]: Lucario 20%, Lycanroc 10%, Lycanroc-Dusk 10%, Lycanroc-Midnight 10%, Hariyama 10%, Conkeldurr 10%, Ampharos 10%, Altaria 5%, Druddigon 5%, Turtonator 5%, Jangmo-o 4%, Hakomo-o 1%
+Jagged Pass [Grass]: Turtonator 30%, Druddigon 20%, Magmortar 10%, Ursaring 10%, Wyrdeer 10%, Lycanroc 5%, Lycanroc-Dusk 5%, Lycanroc-Midnight 5%, Gible 4%, Gabite 1%
+Route 134 [Surfing]: Barraskewda 30%, Kingdra 30%, Overqwil 20%, Sharpedo 20%
+Route 134 [Fishing]: Sharpedo 20%, Barraskewda 20%, Lanturn 20%, Seadra 10%, Kingdra 10%, Qwilfish-Hisui 15%, Skrelp 4%, Dragalge 1%
+Route 134 [Roaming]: Latias, Latios, Cresselia, Tornadus, Thundurus, Landorus, Enamorus
+New Mauville > Outside [Grass]: Togedemaru 20%, Manectric 20%, Galvantula 20%, Boltund 10%, Probopass 10%, Porygon2 5%, Raichu 5%, Raichu-Alola 5%, Beldum 4%, Metang 1%
+New Mauville > Inside [Grass]: Magneton 20%, Magnezone 10%, Ampharos 20%, Golem-Alola 20%, Probopass 10%, Raichu 5%, Raichu-Alola 5%, Elekid 5%, Electabuzz 4%, Electivire 1%
+New Mauville > Inside [Static]: Voltorb-Hisui, Electrode-Hisui
+Route 105 [Grass]: Corviknight 20%, Ribombee 20%, Stufful 10%, Audino 10%, Breloom 10%, Hawlucha 10%, Bewear 5%, Aipom 5%, Ambipom 5%, Exeggutor-Alola 5%
+Route 105 [Surfing]: Arrokuda 30%, Lumineon 30%, Barraskewda 20%, Bruxish 10%, Dratini 10%
+Route 105 [Fishing]: Barraskewda 40%, Lumineon 20%, Bruxish 15%, Clawitzer 10%, Crawdaunt 10%, Wailmer 4%, Wailord 1%
+Route 108 [Surfing]: Basculin 30%, Arrokuda 30%, Dhelmise 20%, Basculegion 10%, Barraskewda 10%
+Route 108 [Fishing]: Dhelmise 30%, Basculin 20%, Tentacruel 20%, Barraskewda 10%, Jellicent 10%, Lanturn 5%, Dratini 4%, Dragonair 1%
+Abandoned Ship > B1F Rooms [Surfing]: Muk-Alola 60%, Basculin-BS 20%, Lanturn 20%
+Abandoned Ship > B1F Rooms [Fishing]: Dhelmise 40%, Lanturn 15%, Grimer-Alola 10%, Muk-Alola 10%, Basculin 10%, Eelektross 10%, Basculegion 5%
+Route 119 [Grass]: Escavalier 20%, Accelgor 10%, Toxicroak 10%, Seismitoad 10%, Gastrodon 10%, Araquanid 10%, Galvantula 10%, Pinsir 5%, Heracross 5%, Scyther 5%, Goomy 4%, Sliggoo 1%
+Route 119 [Surfing]: Milotic 40%, Dragalge 30%, Gyarados 20%, Jellicent 10%
+Route 119 [Fishing]: Magikarp 50%, Feebas 20%, Skrelp 19%, Frillish 10%, Dragalge 1%
+Route 119 [Gift]: Castform
+Route 119 [Roaming]: Latias, Latios, Cresselia, Tornadus, Thundurus, Landorus, Enamorus
+Fortree City [Static]: Kecleon
+Fortree City [Trade]: Weezing-Galar
+Route 120 [Grass]: Hawlucha 20%, Gligar 10%, Gliscor 10%, Sneasel-Hisui 10%, Sneasler 10%, Mienshao 10%, Bewear 10%, Altaria 5%, Noivern 5%, Tsareena 5%, Larvesta 4%, Volcarona 1%
+Route 120 [Surfing]: Overqwil 30%, Wimpod 30%, Slowpoke 20%, Grimer-Alola 10%, Muk-Alola 10%
+Route 120 [Fishing]: Slowbro 20%, Slowking 20%, Golisopod 20%, Gyarados 20%, Jellicent 10%, Qwilfish-Hisui 5%, Grimer-Alola 4%, Muk-Alola 1%
+Route 120 [Static]: Kecleon
+Route 120 [Roaming]: Latias, Latios, Cresselia, Tornadus, Thundurus, Landorus, Enamorus
+Scorched Slab [Grass]: Litwick 20%, Tepig 10%, Fennekin 10%, Litten 10%, Lampent 10%, Crobat 10%, Noivern 10%, Pignite 5%, Braixen 5%, Torracat 5%, Larvesta 4%, Volcarona 1%
+Scorched Slab [Surfing]: Azumarill 30%, Wimpod 30%, Brionne 20%, Crobat 10%, Noivern 10%
+Scorched Slab [Fishing]: Golisopod 40%, Gyarados 20%, Slowbro 10%, Slowking 10%, Octillery 15%, Grimer-Alola 4%, Muk-Alola 1%
+Route 121 [Grass]: Pidgeot 20%, Kirlia 10%, Kadabra 10%, Lopunny 10%, Medicham 10%, Mienshao 10%, Weavile 10%, Gardevoir 5%, Gallade 5%, Alakazam 5%, Scizor 4%, Kleavor 1%
+Route 121 [Roaming]: Latias, Latios, Cresselia, Tornadus, Thundurus, Landorus, Enamorus
+Safari Zone > South [Grass]: Nuzleaf 20%, Sawsbuck 10%, Sawsbuck-A 10%, Sawsbuck-S 10%, Sawsbuck-W 10%, Maractus 20%, Shiftry 10%, Bulbasaur 5%, Ivysaur 4%, Venusaur 1%
+Safari Zone > Southwest [Grass]: Vivillon-Archipelago 20%, Vivillon-Continental 10%, Vivillon-Elegant 10%, Vivillon-Fancy 10%, Vivillon-Garden 10%, Vivillon-High-Plains 10%, Vivillon-Jungle 10%, Vivillon-Marine 5%, Vivillon-Meadow 5%, Vivillon-Modern 5%, Vivillon-Monsoon 4%, Vivillon-Ocean 1%
+Safari Zone > Southwest [Surfing]: Vivillon-Polar 30%, Vivillon-River 30%, Vivillon-Sandstorm 20%, Vivillon-Savanna 10%, Vivillon-Sun 10%
+Safari Zone > Southwest [Fishing]: Golduck 30%, Octillery 30%, Floatzel 20%, Gorebyss 10%, Huntail 5%, Araquanid 5%
+Safari Zone > Northwest [Grass]: Amoonguss 20%, Morelull 10%, Shiinotic 10%, Parasect 10%, Snivy 10%, Rowlett 10%, Chespin 10%, Grookey 10%, Chikorita 5%, Bayleef 5%
+Safari Zone > Northwest [Surfing]: Carracosta 30%, Drednaw 30%, Blastoise 20%, Froakie 20%
+Safari Zone > Northwest [Fishing]: Wartortle 20%, Blastoise 20%, Carracosta 30%, Drednaw 29%, Grimer-Alola 1%
+Safari Zone > North [Grass]: Donphan 30%, Mudsdale 20%, Vibrava 10%, Flygon 10%, Larvitar 10%, Pupitar 5%, Diggersby 5%, Maractus 5%, Herdier 4%, Stoutland 1%
+Safari Zone > North [Rock Smash]: Crustle 60%, Golem-Alola 30%, Glalie 10%
+Lilycove City [Grass]: Manectric 30%, Toxtricity 10%, Toxtricity-Low-Key 10%, Eelektross 10%, Carracosta 10%, Drednaw 10%, Luxio 5%, Luxray 5%, Ampharos 5%, Beldum 4%, Metang 1%
+Lilycove City [Surfing]: Carracosta 30%, Drednaw 30%, Muk-Alola 30%, Dragonite 10%
+Lilycove City [Fishing]: Muk-Alola 40%, Carracosta 10%, Drednaw 10%, Lanturn 20%, Dragonair 15%, Eelektrik 4%, Eelektross 1%
+Route 122 [Surfing]: Crobat 30%, Noivern 30%, Honchkrow 20%, Gastly 10%, Dreepy 10%
+Route 122 [Fishing]: Slowbro 20%, Slowking 20%, Jellicent 20%, Basculegion 20%, Bruxish 15%, Sharpedo 5%
+Route 122 [Roaming]: Latias, Latios, Cresselia, Tornadus, Thundurus, Landorus, Enamorus
+Route 123 [Grass]: Weavile 20%, Blastoise 15%, Primarina 15%, Samurott-Hisui 15%, Absol 10%, Goodra-Hisui 10%, Lopunny 10%, Mawile 5%
+Route 123 [Surfing]: Gyarados 30%, Milotic 30%, Greninja 20%, Slowbro 10%, Slowking 10%
+Route 123 [Fishing]: Froakie 20%, Azumarill 20%, Frogadier 10%, Slowbro 10%, Slowking 10%, Magikarp 10%, Feebas 10%, Greninja 5%, Sharpedo 5%
+Route 123 [Roaming]: Latias, Latios, Cresselia, Tornadus, Thundurus, Landorus, Enamorus
+Mt. Pyre > 1F-2F [Grass]: Litwick 30%, Gastly 20%, Shuppet 10%, Kadabra 10%, Kirlia 10%, Lampent 5%, Haunter 5%, Banette 5%, Froslass 5%
+Mt. Pyre > 3F-4F [Grass]: Lampent 30%, Chandelure 10%, Haunter 20%, Gengar 10%, Alakazam 10%, Banette 5%, Gardevoir 5%, Gallade 5%, Froslass 5%
+Mt. Pyre > 5F-6F [Grass]: Pangoro 20%, Obstagoon 20%, Weavile 20%, Kangaskhan 20%, Alakazam 5%, Gengar 5%, Gardevoir 5%, Gallade 5%
+Mt. Pyre > Exterior [Grass]: Phantump 20%, Drifloon 10%, Drifblim 10%, Deino 10%, Zweilous 10%, Dreepy 10%, Honchkrow 10%, Drakloak 5%, Pumpkaboo-Super 5%, Pumpkaboo-Small 5%, Pumpkaboo-Large 4%, Pumpkaboo 1%
+Mt. Pyre > Summit [Grass]: Froslass 20%, Absol 20%, Weavile 20%, Sableye 10%, Spiritomb 10%, Zoroark 5%, Gengar 5%, Chandelure 5%, Dreepy 4%, Drakloak 1%
+Magma Hideout > Room 1 [Grass]: Granbull 20%, Ursaring 10%, Ursaluna 10%, Salazzle 10%, Centiskorch 10%, Weezing 20%, Exeggutor 5%, Shiftry 5%, Victreebel 5%, Torchic 4%, Combusken 1%
+Magma Hideout > Room 2-4 [Grass]: Exeggutor 20%, Shiftry 20%, Victreebel 20%, Lilligant 10%, Lilligant-Hisui 10%, Arcanine 5%, Houndoom 5%, Volcarona 5%, Charmander 4%, Charmeleon 1%
+Magma Hideout > Room 5 [Grass]: Hydreigon 20%, Excadrill 10%, Garchomp 10%, Flygon 10%, Tyranitar 10%, Ursaluna 10%, Volcarona 10%, Camerupt 5%, Charizard 5%, Houndoom 5%, Bagon 4%, Shelgon 1%
+Magma Hideout > Room 6-7 [Grass]: Houndoom 30%, Aggron 10%, Charizard 10%, Garchomp 10%, Steelix 10%, Tyranitar 10%, Torkoal 5%, Turtonator 5%, Ursaluna 5%, Cyndaquill 4%, Quilava 1%
+Aqua Hideout > B1F [Static]: Electrode-Hisui
+Route 124 [Surfing]: Basculegion 30%, Barraskewda 30%, Bruxish 30%, Overqwil 10%
+Route 124 [Fishing]: Overqwil 20%, Dragalge 20%, Basculegion 10%, Barraskewda 10%, Bruxish 10%, Tentacruel 10%, Slowking 10%, Slowbro 5%, Armaldo 5%
+Route 124 [Underwater]: Armaldo 60%, Cradily 20%, Kabutops 10%, Dhelmise 10%
+Route 124 [Roaming]: Latias, Latios, Cresselia, Tornadus, Thundurus, Landorus, Enamorus
+Mossdeep City [Surfing]: Carracosta 30%, Drednaw 30%, Jellicent 20%, Eelektross 10%, Lanturn 10%
+Mossdeep City [Fishing]: Eelektross 20%, Lanturn 20%, Jellicent 20%, Drednaw 15%, Cloyster 10%, Golduck 10%, Carracosta 5%
+Mossdeep City [Gift]: Kubfu
+Route 125 [Surfing]: Avalugg 30%, Slowbro 30%, Walrein 20%, Slowking 10%, Starmie 10%
+Route 125 [Fishing]: Bergmite 20%, Walrein 20%, Avalugg 10%, Milotic 20%, Cloyster 10%, Slowbro 10%, Slowking 5%, Starmie 5%
+Route 125 [Roaming]: Latias, Latios, Cresselia, Tornadus, Thundurus, Landorus, Enamorus
+Shoal Cave > Entrance/Inner [Grass]: Sneasler 20%, Starmie 20%, Audino 10%, Avalugg-Hisui 10%, Duraludon 10%, Goodra 10%, Hatterene 5%, Musharna 5%, Reuniclus 5%, Mudkip 4%, Marshtomp 1%
+Shoal Cave > Entrance/Inner [Surfing]: Cloyster 30%, Golduck 30%, Walrein 30%, Starmie 10%
+Shoal Cave > Entrance/Inner [Fishing]: Starmie 40%, Cloyster 20%, Golduck 20%, Walrein 20%
+Shoal Cave > Other Rooms [Grass]: Sneasler 20%, Sliggoo-Hisui 10%, Audino 10%, Avalugg 10%, Avalugg-Hisui 10%, Duraludon 10%, Mamoswine 10%, Goodra-Hisui 5%, Sandslash-Alola 5%, Impidimp 5%, Morgrem 4%, Grimmsnarl 1%
+Shoal Cave > Ice Room [Grass]: Abomasnow 20%, Glalie 20%, Cryogonal 20%, Avalugg 10%, Mamoswine 10%, Weavile 10%, Smoochum 9%, Jynx 1%
+Route 127 [Grass]: Ludicolo 20%, Heracross 10%, Pidgeot 10%, Pinsir 10%, Scyther 10%, Staraptor 10%, Talonflame 10%, Togepi 5%, Togetic 5%, Volcarona 5%, Scorbunny 4%, Raboot 1%
+Route 127 [Surfing]: Ludicolo 30%, Sharpedo 30%, Gyarados 20%, Milotic 20%
+Route 127 [Fishing]: Barraskewda 20%, Dhelmise 20%, Sharpedo 20%, Bruxish 10%, Gyarados 10%, Milotic 10%, Ludicolo 5%, Kabutops 5%
+Route 127 [Roaming]: Latias, Latios, Cresselia, Tornadus, Thundurus, Landorus, Enamorus
+Route 126 [Surfing]: Aerodactyl 30%, Sharpedo 30%, Gyarados 20%, Archeops 10%, Corviknight 10%
+Route 126 [Fishing]: Sharpedo 40%, Gyarados 20%, Kingdra 20%, Starmie 15%, Cradily 5%
+Route 126 [Underwater]: Cradily 60%, Armaldo 20%, Omastar 10%, Dhelmise 10%
+Route 126 [Roaming]: Latias, Latios, Cresselia, Tornadus, Thundurus, Landorus, Enamorus
+Sootopolis City [Grass]: Petilil 20%, Flabébé 10%, Flabébé-Yellow 10%, Flabébé-Orange 10%, Flabébé-Blue 10%, Flabébé-White 10%, Beedrill 10%, Riolu 5%, Durant 5%, Ferroseed 5%, Treecko 4%, Grovyle 1%
+Sootopolis City [Surfing]: Feebas 50%, Magikarp 50%
+Sootopolis City [Fishing]: Feebas 50%, Magikarp 50%
+Route 128 [Surfing]: Gorebyss 30%, Huntail 30%, Golduck 20%, Relicanth 10%, Omastar 10%
+Route 128 [Fishing]: Barraskewda 30%, Golduck 20%, Kingdra 15%, Gorebyss 10%, Huntail 10%, Relicanth 10%, Omastar 5%
+Route 128 [Roaming]: Latias, Latios, Cresselia, Tornadus, Thundurus, Landorus, Enamorus
+Route 129 [Surfing]: Barraskewda 30%, Dhelmise 30%, Gyarados 20%, Pidgeot 20%
+Route 129 [Fishing]: Dhelmise 30%, Barraskewda 20%, Gyarados 20%, Stunfisk 20%, Overqwil 5%, Starmie 5%
+Route 129 [Roaming]: Latias, Latios, Cresselia, Tornadus, Thundurus, Landorus, Enamorus
+Ever Grande City [Grass]: Togekiss 20%, Florges 10%, Florges-Yellow 10%, Florges-Orange 10%, Florges-Blue 10%, Florges-White 10%, Ferrothorn 10%, Mudkip 5%, Treecko 5%, Torchic 5%, Mawile 5%
+Ever Grande City [Surfing]: Slowbro 30%, Slowking 30%, Seismitoad 20%, Cloyster 10%, Drednaw 10%
+Ever Grande City [Fishing]: Slowbro 20%, Slowking 20%, Cloyster 20%, Drednaw 20%, Ludicolo 15%, Seismitoad 5%
+Seafloor Cavern > Entrance [Surfing]: Muk-Alola 30%, Overqwil 30%, Tentacruel 20%, Primarina 10%, Samurott-Hisui 10%
+Seafloor Cavern > Entrance [Fishing]: Primarina 20%, Samurott-Hisui 20%, Swampert 10%, Overqwil 15%, Cloyster 10%, Jellicent 10%, Walrein 10%, Starmie 5%
+Seafloor Cavern > Rooms 1-5 [Grass]: Absol 20%, Muk-Alola 15%, Aggron 10%, Avalugg-Hisui 10%, Slowbro 10%, Slowking 10%, Walrein 10%, Primarina 5%, Samurott-Hisui 5%, Starmie 5%
+Seafloor Cavern > Rooms 1-5 [Rock Smash]: Gigalith 60%, Avalugg-Hisui 30%, Glalie 10%
+Seafloor Cavern > Rooms 6-7 [Grass]: Absol 20%, Audino 15%, Avalugg 10%, Slowbro 10%, Starmie 10%, Walrein 10%, Weavile 10%, Goodra 5%, Froslass 5%, Glalie 5%
+Seafloor Cavern > Rooms 6-7 [Surfing]: Slowbro 30%, Slowking 30%, Dragonair 20%, Dragonite 10%, Muk-Alola 10%
+Seafloor Cavern > Rooms 6-7 [Fishing]: Dhelmise 20%, Jellicent 20%, Basculegion 20%, Dragonair 10%, Eelektross 10%, Milotic 10%, Bruxish 5%, Muk-Alola 5%
+Seafloor Cavern > Room 8 [Grass]: Absol 20%, Weavile 15%, Grimmsnarl 10%, Zoroark-Hisui 10%, Samurott-Hisui 10%, Avalugg-Hisui 10%, Goodra-Hisui 10%, Sneasler 5%, Zoroark 5%, Starmie 5%
+Cave of Origin > Entrance/1F [Grass]: Grimmsnarl 20%, Ursaluna 15%, Wyrdeer 15%, Audino 10%, Clefable 10%, Mawile 10%, Sableye 10%, Obstagoon 5%, Dragapult 5%
+Route 130 [Grass]: Zorua 20%, Zorua-Hisui 20%, Zoroark 30%, Zoroark-Hisui 30%
+Route 130 [Surfing]: Pidgeot 30%, Gyarados 30%, Dragalge 20%, Milotic 10%, Altaria 10%
+Route 130 [Fishing]: Clawitzer 30%, Crawdaunt 30%, Dragalge 15%, Gyarados 10%, Milotic 10%, Dratini 4%, Dragonair 1%
+Route 130 [Roaming]: Latias, Latios, Cresselia, Tornadus, Thundurus, Landorus, Enamorus
+Route 131 [Surfing]: Aerodactyl 30%, Gyarados 30%, Bruxish 20%, Sharpedo 10%, Salamence 10%
+Route 131 [Fishing]: Gyarados 20%, Overqwil 20%, Stunfisk 15%, Bruxish 10%, Eelektross 10%, Octillery 10%, Sharpedo 10%, Dratini 4%, Dragonair 1%
+Route 131 [Roaming]: Latias, Latios, Cresselia, Tornadus, Thundurus, Landorus, Enamorus
+Pacifidlog Town [Surfing]: Gastly 30%, Shuppet 30%, Dreepy 20%, Sableye 20%
+Pacifidlog Town [Fishing]: Reuniclus 25%, Gastly 20%, Gengar 10%, Shuppet 20%, Banette 10%, Sableye 10%, Froslass 5%
+Pacifidlog Town [Trade]: Zorua-Hisui, Zoroark-Hisui
+Route 132 [Surfing]: Froslass 40%, Basculegion 30%, Jellicent 30%
+Route 132 [Fishing]: Basculegion 40%, Reuniclus 15%, Froslass 20%, Banette 10%, Gengar 10%, Jellicent 5%
+Route 132 [Roaming]: Latias, Latios, Cresselia, Tornadus, Thundurus, Landorus, Enamorus
+Route 133 [Surfing]: Lanturn 40%, Kingdra 30%, Dragalge 30%
+Route 133 [Fishing]: Basculegion 20%, Sharpedo 20%, Lanturn 20%, Eelektross 10%, Kingdra 10%, Overqwil 15%, Dragalge 5%
+Route 133 [Roaming]: Latias, Latios, Cresselia, Tornadus, Thundurus, Landorus, Enamorus
+Sky Pillar > 1F and 3F [Grass]: Togekiss 30%, Corviknight 10%, Aerodactyl 10%, Banette 10%, Dragapult 10%, Gengar 10%, Kleavor 5%, Sableye 5%, Scizor 5%, Zorua-Hisui 4%, Zoroark-Hisui 1%
+Sky Pillar > 5F [Grass]: Altaria 20%, Dragonite 20%, Salamence 20%, Flygon 10%, Hydreigon 10%, Corviknight 5%, Aerodactyl 5%, Togekiss 5%, Archen 4%, Archeops 1%
+Victory Road > 1F [Grass]: Blastoise 20%, Charizard 20%, Venusaur 20%, Metagross 15%, Tyranitar 15%, Salamence 10%
+Victory Road > B1F [Grass]: Gengar 20%, Dragapult 15%, Alakazam 10%, Chandelure 10%, Grimmsnarl 10%, Kommo-o 10%, Incineroar 10%, Garchomp 5%, Hydreigon 5%, Tyranitar 5%
+Victory Road > B1F [Surfing]: Greninja 30%, Samurott-Hisui 30%, Starmie 20%, Primarina 20%
+Victory Road > B1F [Fishing]: Sharpedo 40%, Gyarados 20%, Slowbro 15%, Cloyster 10%, Walrein 10%, Slowking 5%
+Victory Road > B1F [Rock Smash]: Aggron 60%, Steelix 30%, Mawile 5%, Metagross 5%
+Victory Road > B2F [Grass]: Weavile 20%, Glalie 20%, Mamoswine 15%, Alakazam 10%, Gengar 10%, Greninja 10%, Mawile 5%, Metagross 5%, Froslass 5%
+Victory Road > B2F [Rock Smash]: Avalugg-Hisui 60%, Glalie 30%, Mawile 5%, Metagross 5%
+Game Corner [Prizes]: Smoochum, Elekid, Magby, Tauros, Miltank, Throh, Sawk, Pinsir, Heracross, Larvitar, Beldum, Dratini, Bagon, Deino, Gible, Goomy, Jangmo-o, Dreepy, Mew, Celebi, Jirachi, Victini
+Lavaridge Town [Gift]: Egg (random Hoenn starter)
