@@ -33,6 +33,7 @@ import {
   getStabMod,
   getWeight,
   handleFixedDamageMoves,
+  handleSuperFang,
   isGrounded,
   OF16, OF32,
   pokeRound,
@@ -263,6 +264,12 @@ export function calculateBWXY(
   }
 
   desc.HPEVs = getStatDescriptionText(gen, defender, 'hp');
+
+  const superFangDamage = handleSuperFang(defender, move);
+  if (superFangDamage) {
+    result.damage = superFangDamage;
+    return result;
+  }
 
   const fixedDamage = handleFixedDamageMoves(attacker, move);
   if (fixedDamage) {

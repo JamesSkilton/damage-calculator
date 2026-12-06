@@ -19,6 +19,7 @@ import {
   checkMultihitBoost,
   countBoosts,
   handleFixedDamageMoves,
+  handleSuperFang,
 } from './util';
 
 export function calculateDPP(
@@ -189,6 +190,12 @@ export function calculateDPP(
   }
 
   desc.HPEVs = getStatDescriptionText(gen, defender, 'hp');
+
+  const superFangDamage = handleSuperFang(defender, move);
+  if (superFangDamage) {
+    result.damage = superFangDamage;
+    return result;
+  }
 
   const fixedDamage = handleFixedDamageMoves(attacker, move);
   if (fixedDamage) {
