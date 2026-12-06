@@ -1,4 +1,5 @@
 import { toID } from 'calc-runtime/core/util';
+import { buildBattlePlanResults } from '../battlePlan';
 import type { BattlePlanRosterEntry } from 'domain/battlePlan';
 import type {
   AutoPlanDecisionTraceEntry,
@@ -28,35 +29,107 @@ import {
 const MAX_LOADOUT_REPLANS = 12;
 const LOADOUT_SHORTLIST_SIZE = 3;
 
+function continuationLoadout(input: FullAutoPlanInput): {
+  roster: readonly BattlePlanRosterEntry[];
+  uncertainItems: ReadonlySet<string>;
+} {
+  const unchanged = {
+    roster: input.attackerRoster,
+    uncertainItems: new Set<string>(),
+  };
+  if (!input.continuationActions?.length) return unchanged;
+  const attacker = input.attackerRoster.find(
+    (entry) => entry.id === input.attackerRosterId,
+  );
+  const defender = input.defenderRoster.find(
+    (entry) => entry.id === input.defenderRosterId,
+  );
+  if (!attacker || !defender) return unchanged;
+  const results = buildBattlePlanResults({
+    ...input,
+    attacker: attacker.combatant,
+    defender: defender.combatant,
+    actions: input.continuationActions,
+  });
+  const error = results.find((result) => result.error)?.error;
+  if (error) throw new Error(`Cannot continue the battle: ${error}`);
+  const last = results.at(-1);
+  return {
+    roster: input.attackerRoster.map((entry) => ({
+      ...entry,
+      combatant: {
+        ...entry.combatant,
+        item:
+          last?.items[entry.id] === 'consumed'
+            ? undefined
+            : last?.heldItems[entry.id],
+      },
+    })),
+    uncertainItems: new Set(
+      input.attackerRoster
+        .filter((entry) => last?.items[entry.id] === 'maybe-consumed')
+        .map((entry) => entry.id),
+    ),
+  };
+}
+
+export function continuationLoadoutRoster(
+  input: FullAutoPlanInput,
+): readonly BattlePlanRosterEntry[] {
+  return continuationLoadout(input).roster;
+}
+
+export function fullPlanLoadoutReplanLimit(input: FullAutoPlanInput): number {
+  if (
+    input.continuationActions !== undefined &&
+    !input.allowContinuationSetupChanges
+  )
+    return 0;
+  return Math.min(
+    MAX_LOADOUT_REPLANS,
+    Math.max(4, input.attackerRoster.length * 2),
+  );
+}
+
 type FullBattleSearch = (
   input: FullAutoPlanInput,
   searchNodeBudget: number,
   loadoutOverride?: ReadonlyMap<string, string | undefined>,
   loadoutChoices?: ItemLoadoutChoices,
+  onProgress?: (message: string) => void,
 ) => AutoPlanResult;
 
 export function optimizeFullBattleLoadout(
   input: FullAutoPlanInput,
   searchNodeBudget: number,
   searchFullBattle: FullBattleSearch,
+  onProgress?: (message: string) => void,
+  onSearchCompleted?: () => void,
 ): AutoPlanResult {
-  if (input.initialPartyState) {
-    return searchFullBattle(input, searchNodeBudget);
-  }
-  let best = searchFullBattle(input, searchNodeBudget);
+  const { roster, uncertainItems } = input.allowContinuationSetupChanges
+    ? continuationLoadout(input)
+    : { roster: input.attackerRoster, uncertainItems: new Set<string>() };
+  let best = searchFullBattle(
+    input,
+    searchNodeBudget,
+    undefined,
+    undefined,
+    onProgress,
+  );
+  onSearchCompleted?.();
   const choices = fullPlanItemChoices.get(best);
   if (!choices?.size) return best;
   const assignment = new Map(Object.entries(best.itemChanges));
   const visited = new Set<string>();
   const assignmentKey = (items: ReadonlyMap<string, string | undefined>) =>
     JSON.stringify(
-      input.attackerRoster.map((entry) => [
+      roster.map((entry) => [
         entry.id,
         items.has(entry.id) ? items.get(entry.id) : entry.combatant.item,
       ]),
     );
   const itemPreference = (plan: AutoPlanResult) =>
-    input.attackerRoster.reduce((rank, entry) => {
+    roster.reduce((rank, entry) => {
       const item = Object.hasOwn(plan.itemChanges, entry.id)
         ? plan.itemChanges[entry.id]
         : entry.combatant.item;
@@ -69,10 +142,7 @@ export function optimizeFullBattleLoadout(
     const aCost = fullPlanSearchCosts.get(a);
     const bCost = fullPlanSearchCosts.get(b);
     if (aCost && bCost) {
-      const objectiveOrder = compareCosts(
-        aCost.slice(0, -1),
-        bCost.slice(0, -1),
-      );
+      const objectiveOrder = compareCosts(aCost, bCost);
       if (objectiveOrder !== 0) return objectiveOrder;
     }
     const incompleteOrder =
@@ -88,13 +158,14 @@ export function optimizeFullBattleLoadout(
       const id = toID(item.name);
       stock.set(id, (stock.get(id) ?? 0) + item.quantity);
     }
-    for (const entry of input.attackerRoster) {
-      if (!entry.combatant.item) continue;
+    for (const entry of roster) {
+      if (!entry.combatant.item || uncertainItems.has(entry.id)) continue;
       const id = toID(entry.combatant.item);
       stock.set(id, (stock.get(id) ?? 0) + 1);
     }
     const selected = new Map<string, number>();
-    for (const entry of input.attackerRoster) {
+    for (const entry of roster) {
+      if (uncertainItems.has(entry.id) && !items.has(entry.id)) continue;
       const item = items.has(entry.id)
         ? items.get(entry.id)
         : entry.combatant.item;
@@ -122,10 +193,7 @@ export function optimizeFullBattleLoadout(
     return next;
   };
   const trace: AutoPlanDecisionTraceEntry[] = [];
-  const maxReplans = Math.min(
-    MAX_LOADOUT_REPLANS,
-    Math.max(4, input.attackerRoster.length * 2),
-  );
+  const maxReplans = fullPlanLoadoutReplanLimit(input);
   let replans = 0;
   let budgetReached = false;
   let improved = true;
@@ -141,8 +209,15 @@ export function optimizeFullBattleLoadout(
           : [],
       ),
     ]);
-    for (const entry of input.attackerRoster) {
+    for (const entry of roster) {
       if (!fought.has(entry.id)) continue;
+      // Between fights only a Pokémon with an empty slot can be given an item.
+      if (
+        input.initialPartyState &&
+        !input.allowContinuationSetupChanges &&
+        entry.combatant.item
+      )
+        continue;
       let bestForEntry = best;
       let bestAssignment = assignment;
       let selectedTrace: AutoPlanDecisionTraceEntry | undefined;
@@ -171,12 +246,19 @@ export function optimizeFullBattleLoadout(
         }
         visited.add(key);
         replans += 1;
+        const reportTrial = (stage: string) =>
+          onProgress?.(
+            `item trial ${replans} of at most ${maxReplans}, ${stage}`,
+          );
+        reportTrial('preparing matchups');
         const trial = searchFullBattle(
           input,
           searchNodeBudget,
           trialAssignment,
           choices,
+          reportTrial,
         );
+        onSearchCompleted?.();
         const improves = compareItemTrials(trial, bestForEntry) < 0;
         const simulatedHp =
           trial.decisionTrace
@@ -291,9 +373,10 @@ export function rankLoadoutItemChoices(
     });
     const rankedCosts = [...costs].sort(
       (a, b) =>
-        compareCosts(a.cost, b.cost) ||
+        compareCosts(a.cost.slice(0, -1), b.cost.slice(0, -1)) ||
         Number(b.item === entry.combatant.item) -
-          Number(a.item === entry.combatant.item),
+          Number(a.item === entry.combatant.item) ||
+        a.cost[6] - b.cost[6],
     );
     const shortlist = rankedCosts
       .slice(0, LOADOUT_SHORTLIST_SIZE)

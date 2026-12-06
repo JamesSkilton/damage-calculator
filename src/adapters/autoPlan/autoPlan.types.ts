@@ -5,6 +5,7 @@ import type {
 } from 'domain/index';
 import type {
   BattlePlanAction,
+  BattlePlanInput,
   BattlePlanMove,
   BattlePlanPartyState,
   BattlePlanRosterEntry,
@@ -35,10 +36,16 @@ export interface AutoPlanInput {
   attackerFirstTurnOut?: boolean;
   /** Whether the defender is on its first turn after switching in. Defaults to true. */
   defenderFirstTurnOut?: boolean;
+  /** Existing Choice lock on the active attacker, if it has already used a move. */
+  attackerLockedMove?: string;
   /** Party condition carried into a continued fight. */
   initialPartyState?: BattlePlanPartyState;
   /** HP distributions carried by the whole-battle search. */
   initialHpDistribution?: ReadonlyMap<string, AutoPlanHpDistribution>;
+  /** Also offer a short safe attack line that stops before the knockout so the caller can switch out. */
+  allowChip?: boolean;
+  /** Replay the battle history before testing this matchup's continuation. */
+  simulationHistory?: BattlePlanInput;
   /** Items the player owns. When given, only these (and the held item) are tried; otherwise a generic shortlist is. */
   availableItems?: readonly AvailableItem[];
 }
@@ -62,6 +69,17 @@ export interface FullAutoPlanInput {
   futureDefenderRoster?: readonly BattlePlanRosterEntry[];
   /** Number of distinct whole-battle states to keep between opponent turns. Defaults to 3. */
   beamWidth?: number;
+  /** Completed actions in the current battle, to retain and continue from. */
+  continuationActions?: readonly BattlePlanAction[];
+  /** Allow adding party members and assigning items after the entered actions. */
+  allowContinuationSetupChanges?: boolean;
+}
+
+export interface AutoPlanProgress {
+  message: string;
+  completed: number;
+  skipped: number;
+  total: number;
 }
 
 /**

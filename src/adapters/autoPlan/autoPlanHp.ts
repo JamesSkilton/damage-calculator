@@ -144,6 +144,12 @@ export function estimateLineFaintProbability(
     defender: defender.combatant,
     field: input.field,
     moves: [probeMove],
+    attackerTypes: input.simulationHistory
+      ? attacker.combatant.types
+      : undefined,
+    defenderTypes: input.simulationHistory
+      ? defender.combatant.types
+      : undefined,
   })[0]?.details;
   const maxHp = hpProbe?.attackerMaxHp ?? 0;
   if (maxHp <= 0) return { probability: 0, hpDistribution: new Map([[0, 1]]) };
@@ -194,6 +200,7 @@ export function estimateLineFaintProbability(
         status: step.statuses[activeDefender.id],
         boosts:
           step.boosts[activeDefender.id] ?? activeDefender.combatant.boosts,
+        types: step.types[activeDefender.id] ?? activeDefender.combatant.types,
         item:
           step.items[activeDefender.id] === 'consumed'
             ? undefined
@@ -204,6 +211,7 @@ export function estimateLineFaintProbability(
         currentHp: Math.max(1, Math.round(representativeHp)),
         status: step.statuses[attackerId],
         boosts: step.boosts[attackerId] ?? attacker.combatant.boosts,
+        types: step.types[attackerId] ?? attacker.combatant.types,
         item:
           step.items[attackerId] === 'consumed'
             ? undefined
@@ -216,6 +224,8 @@ export function estimateLineFaintProbability(
         defender: liveAttacker,
         field: step.field,
         moves: [move],
+        attackerTypes: input.simulationHistory ? liveDefender.types : undefined,
+        defenderTypes: input.simulationHistory ? liveAttacker.types : undefined,
       })[0]?.details;
       const criticalDetails = cachedBattleCalcBreakdowns({
         generation: input.generation,
@@ -223,6 +233,8 @@ export function estimateLineFaintProbability(
         defender: liveAttacker,
         field: step.field,
         moves: [{ ...move, isCrit: true }],
+        attackerTypes: input.simulationHistory ? liveDefender.types : undefined,
+        defenderTypes: input.simulationHistory ? liveAttacker.types : undefined,
       })[0]?.details;
       if (normalDetails && criticalDetails) {
         const chance = criticalHitProbability(input.generation);

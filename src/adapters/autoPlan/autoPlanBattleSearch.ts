@@ -34,10 +34,14 @@ import {
   conditionalOutcomesCompatible,
 } from './autoPlanConditional';
 import { hpDistributionFromRange } from './autoPlanHp';
-import { rankLoadoutItemChoices } from './autoPlanLoadout';
+import {
+  continuationLoadoutRoster,
+  rankLoadoutItemChoices,
+} from './autoPlanLoadout';
 import { analyzeMatchups, safeAnswersFor } from './autoPlanMatchups';
 import {
   SETUP_MOVES,
+  CHOICE_ITEMS,
   entryMoves,
   rankDefenderMoves,
   selectDefenderMoves,
@@ -54,7 +58,9 @@ import {
 import {
   advanceBattleState,
   aliveBattleRoster,
+  withoutUntouchedPartyState,
   createInitialBattleState,
+  continueBattleState,
   snapshotBattleRosterEntry,
   type BattleState,
 } from './autoPlanState';
@@ -121,6 +127,7 @@ export function buildFullAutoPlanAtSafety(
   searchNodeBudget = MAX_FULL_PLAN_SEARCH_NODES,
   loadoutOverride?: ReadonlyMap<string, string | undefined>,
   loadoutChoices?: ItemLoadoutChoices,
+  onProgress?: (message: string) => void,
 ): AutoPlanResult {
   const { generation } = input;
   const beamWidth = Number.isFinite(input.beamWidth)
@@ -145,24 +152,60 @@ export function buildFullAutoPlanAtSafety(
     decisionTrace,
   };
   if (!start || !opponent) return failed;
+  const continuing = input.continuationActions !== undefined;
+  const enteredHistory = input.continuationActions ?? [];
+  const lastEndTurn = enteredHistory
+    .map((action) => action.type)
+    .lastIndexOf('end-turn');
+  if (
+    enteredHistory
+      .slice(lastEndTurn + 1)
+      .some((action) => action.type === 'move' || action.type === 'switch')
+  ) {
+    throw new Error(
+      'Complete the current turn before planning from this point.',
+    );
+  }
 
-  const loadout = input.initialPartyState
-    ? { items: new Map<string, string | undefined>(), choices: new Map() }
-    : {
-        items: new Map(loadoutOverride ?? []),
-        choices:
-          loadoutChoices ??
-          rankLoadoutItemChoices(input, input.availableItems, decisionTrace),
-      };
+  const loadout = {
+    items: new Map(loadoutOverride ?? []),
+    choices:
+      loadoutChoices ??
+      (continuing && !input.allowContinuationSetupChanges
+        ? new Map()
+        : rankLoadoutItemChoices(
+            continuing
+              ? { ...input, attackerRoster: continuationLoadoutRoster(input) }
+              : input,
+            input.availableItems,
+            decisionTrace,
+          )),
+  };
+  const history: BattlePlanAction[] =
+    continuing && loadout.items.size
+      ? [
+          ...enteredHistory,
+          {
+            id: nextId('items'),
+            actor: 'attacker',
+            type: 'state',
+            itemChanges: Object.fromEntries(loadout.items),
+          },
+        ]
+      : [...enteredHistory];
   const attackerRoster = input.attackerRoster.map((entry) =>
-    loadout.items.has(entry.id)
+    !continuing && loadout.items.has(entry.id)
       ? {
           ...entry,
           combatant: { ...entry.combatant, item: loadout.items.get(entry.id) },
         }
       : entry,
   );
-  input = { ...input, attackerRoster };
+  input = {
+    ...input,
+    attackerRoster,
+    initialPartyState: withoutUntouchedPartyState(input.initialPartyState),
+  };
   // Width 1 picks a lead from its first matchup; wider beams carry the lead as a battle state.
   const availableStarts = attackerRoster.filter((entry) => {
     const state = input.initialPartyState?.[entry.id];
@@ -182,18 +225,50 @@ export function buildFullAutoPlanAtSafety(
     availableStarts[0];
   const startingState = input.initialPartyState?.[start.id];
   const canChooseLead =
-    !input.lockStartingAttacker ||
-    (startingState?.maxHp !== undefined && startingState.hp.max === 0);
+    !continuing &&
+    (!input.lockStartingAttacker ||
+      (startingState?.maxHp !== undefined && startingState.hp.max === 0));
   const leadCandidates = canChooseLead ? availableStarts : [planStart];
+  const preview = history.length
+    ? continueBattleState(
+        createInitialBattleState(input, start.id, new Map()),
+        history,
+        buildBattlePlanResults({
+          generation,
+          attacker: start.combatant,
+          defender: opponent.combatant,
+          field: input.field,
+          actions: history,
+          attackerRoster: input.attackerRoster,
+          defenderRoster: input.defenderRoster,
+          attackerRosterId: start.id,
+          defenderRosterId: input.defenderRosterId,
+          initialPartyState: input.initialPartyState,
+        }),
+        input.attackerRoster,
+      )
+    : undefined;
+  const matchupInput = preview
+    ? {
+        ...input,
+        field: preview.results.at(-1)?.field ?? input.field,
+        attackerRoster: input.attackerRoster.map((entry) =>
+          snapshotBattleRosterEntry(entry, preview, input),
+        ),
+        defenderRoster: input.defenderRoster.map((entry) =>
+          snapshotBattleRosterEntry(entry, preview, input),
+        ),
+      }
+    : input;
   const {
     matchupAnalyses,
     matchupMatrix,
     answerSets,
     bossOpponent,
     answerSetsOutput,
-  } = analyzeMatchups(input, decisionTrace);
+  } = analyzeMatchups(matchupInput, decisionTrace, Boolean(preview));
   const leadCosts =
-    beamWidth === 1
+    beamWidth === 1 && !history.length
       ? leadCandidates.map((entry) => {
           const candidate = planSegment(
             {
@@ -331,6 +406,7 @@ export function buildFullAutoPlanAtSafety(
       ai: aiLive,
       player: playerLive,
       field: state.results.at(-1)?.field ?? input.field,
+      useCurrentTypes: Boolean(history.length),
       aiMoves,
       playerMoves: entryMoves(player),
       firstTurnOut: state.defenderFirstTurnOut,
@@ -342,13 +418,22 @@ export function buildFullAutoPlanAtSafety(
 
   const alive = aliveBattleRoster;
   const carriedPartyIds = new Set(
-    input.initialPartyState
+    input.initialPartyState || continuing
       ? input.attackerRoster
           .filter((entry) => entry.source === 'party')
           .map((entry) => entry.id)
       : [],
   );
-  if (input.initialPartyState) carriedPartyIds.add(input.attackerRosterId);
+  if (input.initialPartyState || continuing)
+    carriedPartyIds.add(input.attackerRosterId);
+  if (continuing) {
+    for (const action of history) {
+      if (action.actor !== 'attacker') continue;
+      if (action.type === 'switch') carriedPartyIds.add(action.targetPokemonId);
+      if (action.type === 'move' && action.pokemonId)
+        carriedPartyIds.add(action.pokemonId);
+    }
+  }
 
   const initialHpDistribution = new Map(
     input.attackerRoster.map((entry) => {
@@ -374,17 +459,36 @@ export function buildFullAutoPlanAtSafety(
       return [entry.id, hpDistributionFromRange(initialRange, maxHp)] as const;
     }),
   );
-  const initialState = (leadId: string): BattleState =>
-    createInitialBattleState(input, leadId, initialHpDistribution);
+  const initialState = (leadId: string): BattleState => {
+    const initial = createInitialBattleState(
+      input,
+      leadId,
+      initialHpDistribution,
+    );
+    return history.length
+      ? continueBattleState(
+          initial,
+          history,
+          simulate([...history], leadId),
+          input.attackerRoster,
+        )
+      : initial;
+  };
   let states =
     beamWidth > 1 && canChooseLead
       ? leadCandidates.map((entry) => initialState(entry.id))
       : [initialState(planStart.id)];
   const initialNotes: string[] = [];
   initialNotes.push(
-    'Held items are prepared before battle; bag items are not used mid-fight.',
+    history.length
+      ? input.allowContinuationSetupChanges
+        ? 'Continues from the entered actions; party additions and item changes apply from this point.'
+        : 'Continues from the entered actions; held items cannot be changed mid-fight.'
+      : 'Held items are prepared before battle; bag items are not used mid-fight.',
   );
-  if (input.initialPartyState) {
+  if (history.length) {
+    initialNotes.push('The safety setting applies to the remaining fight.');
+  } else if (input.initialPartyState) {
     initialNotes.push(
       'Carried HP, status, and held-item condition are preserved.',
     );
@@ -426,6 +530,7 @@ export function buildFullAutoPlanAtSafety(
   let searchNodes = 0;
   let nodeBudgetReached = false;
   for (let iteration = 0; iteration < limit; iteration++) {
+    onProgress?.(`searching battle step ${iteration + 1} of at most ${limit}`);
     const expanded: BattleState[] = [];
     const stateTraces = new Map<BattleState, AutoPlanDecisionTraceEntry>();
     stateExpansion: for (const state of states) {
@@ -440,13 +545,18 @@ export function buildFullAutoPlanAtSafety(
         ...state.actions.flatMap((action) =>
           action.actor === 'attacker' && action.type === 'switch'
             ? [action.targetPokemonId]
-            : [],
+            : action.actor === 'attacker' &&
+                action.type === 'move' &&
+                action.pokemonId
+              ? [action.pokemonId]
+              : [],
         ),
       ]);
       const attackerLeft = alive(input.attackerRoster, state).filter(
         (entry) =>
           usedAttackerIds.has(entry.id) ||
-          usedAttackerIds.size < MAX_PARTY_SIZE,
+          ((!continuing || input.allowContinuationSetupChanges) &&
+            usedAttackerIds.size < MAX_PARTY_SIZE),
       );
       if (defenderLeft.length === 0) {
         expanded.push(state);
@@ -477,6 +587,7 @@ export function buildFullAutoPlanAtSafety(
               playerHp: player.currentHp,
               playerMoves: entryMoves(playerEntry).map((move) => move.name),
               field: state.results.at(-1)?.field ?? input.field,
+              useCombatantTypes: Boolean(history.length),
               candidates: candidates.map((entry) => ({
                 id: entry.id,
                 combatant: entry.combatant,
@@ -521,7 +632,7 @@ export function buildFullAutoPlanAtSafety(
       let generated = false;
       for (const entry of attackers) {
         const switching = entry.id !== state.attackerId;
-        if (switching) {
+        if (switching && !history.length) {
           const safeSwitchIns = safeAnswersForState(state.defenderId, state);
           const matchup = matchupAnalyses.get(
             `${entry.id}\u0000${state.defenderId}`,
@@ -621,7 +732,9 @@ export function buildFullAutoPlanAtSafety(
               const unsafe =
                 branch.fainted.has(entry.id) ||
                 (strict &&
-                  branch.results.some((step) => step.attackerHp.min === 0));
+                  branch.results
+                    .slice(history.length)
+                    .some((step) => step.attackerHp.min === 0));
               recordDecision(
                 decisionTrace,
                 `switch response (${input.safety ?? 'any'})`,
@@ -643,7 +756,9 @@ export function buildFullAutoPlanAtSafety(
               (branch) =>
                 branch.fainted.has(entry.id) ||
                 (strict &&
-                  branch.results.some((step) => step.attackerHp.min === 0)),
+                  branch.results
+                    .slice(history.length)
+                    .some((step) => step.attackerHp.min === 0)),
             );
             if (unsafeBranch && strict) {
               trial = unsafeBranch;
@@ -675,7 +790,9 @@ export function buildFullAutoPlanAtSafety(
           } else if (
             !rejectionReason &&
             strict &&
-            trial.results.some((step) => step.attackerHp.min === 0)
+            trial.results
+              .slice(history.length)
+              .some((step) => step.attackerHp.min === 0)
           ) {
             rejectionReason =
               'Rejected by the strict safety setting because some roll faints the party member.';
@@ -702,6 +819,21 @@ export function buildFullAutoPlanAtSafety(
 
         const attackerSnapshot = snapshot(entry, trial);
         const defenderSnapshot = snapshot(defenderEntry, trial);
+        const previousChoiceMove =
+          history.length &&
+          CHOICE_ITEMS.has(attackerSnapshot.combatant.item ?? '')
+            ? [...trial.actions]
+                .reverse()
+                .find(
+                  (action) =>
+                    action.actor === 'attacker' &&
+                    (action.type === 'switch' ||
+                      (action.type === 'state' &&
+                        action.itemChanges &&
+                        entry.id in action.itemChanges) ||
+                      (action.type === 'move' && !action.move.skipped)),
+                )
+            : undefined;
         const segments = planSegment(
           {
             generation,
@@ -718,9 +850,32 @@ export function buildFullAutoPlanAtSafety(
             safety: input.safety,
             attackerFirstTurnOut: trial.attackerFirstTurnOut,
             defenderFirstTurnOut: trial.defenderFirstTurnOut,
+            attackerLockedMove:
+              previousChoiceMove?.type === 'move'
+                ? previousChoiceMove.move.name
+                : undefined,
             initialPartyState:
               trial.actions.length === 0 ? input.initialPartyState : undefined,
             initialHpDistribution: state.hpDistributions,
+            simulationHistory: history.length
+              ? {
+                  generation,
+                  attacker: findEntry(input.attackerRoster, trial.leadId)!
+                    .combatant,
+                  defender: opponent.combatant,
+                  field: input.field,
+                  actions: trial.actions,
+                  attackerRoster: input.attackerRoster,
+                  defenderRoster: input.defenderRoster,
+                  attackerRosterId: trial.leadId,
+                  defenderRosterId: input.defenderRosterId,
+                  initialPartyState: input.initialPartyState,
+                }
+              : undefined,
+            allowChip:
+              beamWidth > 1 &&
+              trial.attackerFirstTurnOut !== false &&
+              attackerLeft.some((other) => other.id !== entry.id),
           },
           [attackerSnapshot.combatant.item],
           decisionTrace,
@@ -808,6 +963,7 @@ export function buildFullAutoPlanAtSafety(
           const hpAfter = nextState.hp.get(state.defenderId);
           const noProgress =
             candidate.outcome === 'no-ko' &&
+            !candidate.chip &&
             !nextState.fainted.has(state.defenderId) &&
             hpBefore !== undefined &&
             hpAfter !== undefined &&
@@ -823,13 +979,13 @@ export function buildFullAutoPlanAtSafety(
                 survivalProbability * (1 - (distribution.get(0) ?? 0)),
               1,
             );
-          if (candidate.outcome !== 'guaranteed-ko') {
+          if (candidate.outcome !== 'guaranteed-ko' && !candidate.chip) {
             nextState.outcome =
               nextState.outcome === 'no-ko' || candidate.outcome === 'no-ko'
                 ? 'no-ko'
                 : 'risky-ko';
           }
-          if (candidate.outcome === 'no-ko') {
+          if (candidate.outcome === 'no-ko' && !candidate.chip) {
             nextState.notes = [
               ...nextState.notes,
               `${defenderEntry.label} was not knocked out within ${MAX_TURNS} turns; the plan keeps going.`,

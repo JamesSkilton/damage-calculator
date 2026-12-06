@@ -9,6 +9,7 @@ import type {
   AutoPlanInput,
   AutoPlanOutcome,
 } from './autoPlan.types';
+import { hpDistributionFromRange } from './autoPlanHp';
 
 export interface BattleState {
   actions: BattlePlanAction[];
@@ -115,8 +116,17 @@ export function snapshotBattleRosterEntry(
           : (input.initialPartyState?.[entry.id]?.status ??
             entry.combatant.status),
       boosts: last?.boosts[entry.id] ?? entry.combatant.boosts,
+      types: last?.types[entry.id] ?? entry.combatant.types,
       item:
-        last?.items[entry.id] === 'consumed' ? undefined : entry.combatant.item,
+        last?.items[entry.id] === 'consumed'
+          ? undefined
+          : last && entry.id in last.heldItems
+            ? last.heldItems[entry.id]
+            : entry.combatant.item,
+      abilityOn:
+        entry.combatant.ability === 'Unburden' && last
+          ? (last.unburdenActive[entry.id] ?? false)
+          : entry.combatant.abilityOn,
     },
   };
 }
@@ -157,9 +167,102 @@ export function createInitialBattleState(
   };
 }
 
+export function continueBattleState(
+  initial: BattleState,
+  actions: readonly BattlePlanAction[],
+  results: BattlePlanStepResult[],
+  attackerRoster: readonly BattlePlanRosterEntry[],
+): BattleState {
+  const hp = new Map(initial.hp);
+  const hpDistributions = new Map(initial.hpDistributions);
+  const fainted = new Set(initial.fainted);
+  let attackerId = initial.attackerId;
+  let defenderId = initial.defenderId;
+  let attackerFirstTurnOut = true;
+  let defenderFirstTurnOut = true;
+  for (const [index, action] of actions.entries()) {
+    const result = results[index];
+    if (result.error) {
+      throw new Error(
+        `Cannot continue after action ${index + 1}: ${result.error}`,
+      );
+    }
+    if (
+      action.type === 'switch' ||
+      (action.type === 'move' && action.pokemonId)
+    ) {
+      const id =
+        action.type === 'switch' ? action.targetPokemonId : action.pokemonId!;
+      if (action.actor === 'attacker' && id !== attackerId) {
+        attackerId = id;
+        attackerFirstTurnOut = true;
+      } else if (action.actor === 'defender' && id !== defenderId) {
+        defenderId = id;
+        defenderFirstTurnOut = true;
+      }
+    }
+    for (const entry of attackerRoster) {
+      if (fainted.has(entry.id)) hpDistributions.delete(entry.id);
+    }
+    if (action.type === 'end-turn' && !action.replacement) {
+      attackerFirstTurnOut = false;
+      defenderFirstTurnOut = false;
+    }
+    for (const [id, range, maxHp] of [
+      [attackerId, result.attackerHp, result.maxHp.attacker],
+      [defenderId, result.defenderHp, result.maxHp.defender],
+    ] as const) {
+      if (maxHp <= 0) continue;
+      hp.set(id, range.max === 0 ? 0 : Math.max(1, range.min));
+      if (range.max === 0) fainted.add(id);
+      else if (
+        action.type === 'state' &&
+        action.hp !== undefined &&
+        action.actor === (id === attackerId ? 'attacker' : 'defender')
+      ) {
+        fainted.delete(id);
+      }
+      if (attackerRoster.some((entry) => entry.id === id)) {
+        hpDistributions.set(id, hpDistributionFromRange(range, maxHp));
+      }
+    }
+  }
+  return {
+    ...initial,
+    actions: [...actions],
+    results,
+    attackerId,
+    defenderId,
+    attackerFirstTurnOut,
+    defenderFirstTurnOut,
+    hp,
+    hpDistributions,
+    fainted,
+    faintProbability:
+      1 -
+      [...hpDistributions.values()].reduce(
+        (probability, distribution) =>
+          probability * (1 - (distribution.get(0) ?? 0)),
+        1,
+      ),
+  };
+}
+
 export function aliveBattleRoster(
   roster: readonly BattlePlanRosterEntry[],
   state: BattleState,
 ): BattlePlanRosterEntry[] {
   return roster.filter((entry) => !state.fainted.has(entry.id));
+}
+
+/** Party members that never fought carry an empty 0 HP record without a max HP; they are untouched, not fainted. */
+export function withoutUntouchedPartyState(
+  partyState: AutoPlanInput['initialPartyState'],
+): AutoPlanInput['initialPartyState'] {
+  if (!partyState) return partyState;
+  return Object.fromEntries(
+    Object.entries(partyState).filter(
+      ([, member]) => member.maxHp !== undefined || member.hp.max > 0,
+    ),
+  );
 }
