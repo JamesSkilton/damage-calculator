@@ -112,7 +112,8 @@ export function createBattleStateScorer({
     ).length;
     return [
       partyFaints,
-      state.faintProbability,
+      // Sub-percent risks (a double critical hit, for example) are ties, so structural costs decide.
+      Math.round(state.faintProbability * 100) / 100,
       answerSetLoss,
       resourcesSpent,
       weightedHpLost,
@@ -202,6 +203,7 @@ export function createBattleStateRetainer({
       statuses: last?.statuses,
       items: last?.items,
       boosts: last?.boosts,
+      types: last?.types,
       field: last?.field,
       attackerFirstTurnOut: state.attackerFirstTurnOut,
       defenderFirstTurnOut: state.defenderFirstTurnOut,
@@ -222,6 +224,7 @@ export function createBattleStateRetainer({
       eatenBerries: last?.eatenBerries,
       unburdenActive: last?.unburdenActive,
       boosts: last?.boosts,
+      types: last?.types,
       field: last?.field ?? field,
       attackerFirstTurnOut: state.attackerFirstTurnOut,
       defenderFirstTurnOut: state.defenderFirstTurnOut,
@@ -316,12 +319,14 @@ export function createBattleStateRetainer({
     const retained: BattleState[] = [];
     const retainedSet = new Set<BattleState>();
     const leads = new Set<string>();
+    // Lead diversity may use at most half the beam so alternate lines of one lead stay open.
+    const leadSlots = Math.max(1, Math.ceil(beamWidth / 2));
     for (const candidate of ranked) {
       if (leads.has(candidate.leadId)) continue;
       retained.push(candidate);
       retainedSet.add(candidate);
       leads.add(candidate.leadId);
-      if (retained.length === beamWidth) break;
+      if (retained.length === leadSlots) break;
     }
     if (retained.length < beamWidth) {
       for (const candidate of ranked) {

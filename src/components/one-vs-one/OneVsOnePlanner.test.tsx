@@ -5,6 +5,7 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
@@ -20,16 +21,19 @@ import {
 } from '../../import/pokemonSetStorage';
 import * as autoPlan from 'adapters/autoPlan';
 import { createMoveDraft } from '../combatant/moves/moveDraft';
+import { TestPlannerWorker } from '../battle-planner/testPlannerWorker';
 
 afterEach(() => {
   cleanup();
   sessionStorage.clear();
   localStorage.clear();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 describe('one-vs-one battle planner', () => {
-  it('keeps the existing party when replacement is declined and selects a box lead when accepted', () => {
+  it('keeps the existing party when replacement is declined and selects a box lead when accepted', async () => {
+    vi.stubGlobal('Worker', TestPlannerWorker);
     const makeSet = (id: string, species: string) => ({
       id,
       generation: 9 as const,
@@ -76,12 +80,12 @@ describe('one-vs-one battle planner', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Auto plan battle' }));
     expect(loadPartyPokemonSetIds()).toEqual(['old']);
     expect(
-      screen.getByText('The existing party was kept.'),
+      await screen.findByText('The existing party was kept.'),
     ).toBeInTheDocument();
 
     confirm.mockReturnValue(true);
     fireEvent.click(screen.getByRole('button', { name: 'Auto plan battle' }));
-    expect(loadPartyPokemonSetIds()).toEqual(['lead']);
+    await waitFor(() => expect(loadPartyPokemonSetIds()).toEqual(['lead']));
     expect(
       screen.getByRole('textbox', { name: 'Attacker starting Pokémon' }),
     ).toHaveAttribute('placeholder', 'Eevee');
@@ -91,7 +95,8 @@ describe('one-vs-one battle planner', () => {
     expect(within(party).getByText('Oran Berry')).toBeInTheDocument();
   });
 
-  it('replaces the party with the planned lead and switches and shows their held items', () => {
+  it('replaces the party with the planned lead and switches and shows their held items', async () => {
+    vi.stubGlobal('Worker', TestPlannerWorker);
     const makeSet = (id: string, species: string, item: string) => ({
       id,
       generation: 9 as const,
@@ -145,7 +150,9 @@ describe('one-vs-one battle planner', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Plan battle' }));
     fireEvent.click(screen.getByRole('button', { name: 'Auto plan battle' }));
 
-    expect(loadPartyPokemonSetIds()).toEqual(['lead', 'switch']);
+    await waitFor(() =>
+      expect(loadPartyPokemonSetIds()).toEqual(['lead', 'switch']),
+    );
     const table = within(
       screen.getByRole('region', { name: 'Battle planner' }),
     ).getByRole('region', { name: 'Your party' });
@@ -156,10 +163,12 @@ describe('one-vs-one battle planner', () => {
     expect(within(table).getByText('Charcoal')).toBeInTheDocument();
     expect(within(table).queryByText('Pikachu')).not.toBeInTheDocument();
     expect(
-      screen.getByRole('button', { name: 'Remove Eevee from party' }),
+      await screen.findByRole('button', { name: 'Remove Eevee from party' }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole('button', { name: 'Remove Charmander from party' }),
+      await screen.findByRole('button', {
+        name: 'Remove Charmander from party',
+      }),
     ).toBeInTheDocument();
   });
 
@@ -195,7 +204,9 @@ describe('one-vs-one battle planner', () => {
 
     fireEvent.click(screen.getByText('Manage party and imported Pokemon'));
     fireEvent.click(
-      screen.getByRole('button', { name: /^Load Pikachu into attacker(?:;|$)/ }),
+      screen.getByRole('button', {
+        name: /^Load Pikachu into attacker(?:;|$)/,
+      }),
     );
     const defenderPanel = screen.getByRole('article', {
       name: /Defender panel/,
@@ -292,10 +303,14 @@ describe('one-vs-one battle planner', () => {
     fireEvent.click(screen.getByText('Manage party and imported Pokemon'));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Matchup badge settings' }));
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Matchup badge settings' }),
+    );
     const dialog = screen.getByRole('dialog', { name: 'Matchups vs Defender' });
     expect(
-      within(dialog).getByText(/Speed compares battle stats before move priority/),
+      within(dialog).getByText(
+        /Speed compares battle stats before move priority/,
+      ),
     ).toBeInTheDocument();
     expect(within(dialog).getByLabelText('Lives badge threshold')).toHaveValue(
       4,
@@ -309,7 +324,9 @@ describe('one-vs-one battle planner', () => {
     unmount();
     render(app());
     fireEvent.click(screen.getByText('Manage party and imported Pokemon'));
-    fireEvent.click(screen.getByRole('button', { name: 'Matchup badge settings' }));
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Matchup badge settings' }),
+    );
     expect(screen.getByLabelText('Lives badge threshold')).toHaveValue(2);
     fireEvent.keyDown(document, { key: 'Escape', code: 'Escape' });
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
@@ -477,7 +494,9 @@ describe('one-vs-one battle planner', () => {
     );
     fireEvent.click(screen.getByRole('option', { name: /Eevee/ }));
     fireEvent.click(
-      screen.getByRole('button', { name: /^Load Pikachu into attacker(?:;|$)/ }),
+      screen.getByRole('button', {
+        name: /^Load Pikachu into attacker(?:;|$)/,
+      }),
     );
 
     const panel = screen.getByRole('article', { name: /Attacker panel/ });

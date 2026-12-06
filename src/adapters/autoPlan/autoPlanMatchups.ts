@@ -22,6 +22,7 @@ import { recordDecision } from './autoPlanTrace';
 export function analyzeMatchups(
   input: FullAutoPlanInput,
   decisionTrace: AutoPlanDecisionTraceEntry[],
+  useCurrentTypes = false,
 ) {
   const { generation } = input;
   const matchupAnalyses = new Map<string, MatchupAnalysis>();
@@ -60,6 +61,12 @@ export function analyzeMatchups(
         defender: defenderEntry.combatant,
         field: input.field,
         moves,
+        attackerTypes: useCurrentTypes
+          ? attackerEntry.combatant.types
+          : undefined,
+        defenderTypes: useCurrentTypes
+          ? defenderEntry.combatant.types
+          : undefined,
       });
       const bestAttack = attackBreakdowns
         .map((breakdown) => ({
@@ -85,6 +92,7 @@ export function analyzeMatchups(
         firstTurnOut: true,
         berry: 'no',
         useRunAndBunAi: input.useRunAndBunAi,
+        useCurrentTypes,
       });
       const attackerPriority = bestAttack?.move
         ? getMovePriority(generation, bestAttack.move.name)
@@ -106,6 +114,12 @@ export function analyzeMatchups(
             defender: attackerEntry.combatant,
             field: input.field,
             moves: [incomingMove],
+            attackerTypes: useCurrentTypes
+              ? defenderEntry.combatant.types
+              : undefined,
+            defenderTypes: useCurrentTypes
+              ? attackerEntry.combatant.types
+              : undefined,
           })[0]?.details?.possibleDamage.at(-1) ?? 0;
         const defenderPriority = getMovePriority(generation, move.name);
         const playerFirst =
@@ -206,13 +220,17 @@ export function safeAnswersFor(
 
   const defenderEntry = findEntry(input.defenderRoster, defenderId);
   if (!defenderEntry) return [];
-  const defenderHp =
-    state.hp.get(defenderId) ?? defenderEntry.combatant.currentHp;
   return input.attackerRoster
     .filter((entry) => !state.fainted.has(entry.id))
     .filter((entry) => {
       const analysis = matchupAnalyses.get(`${entry.id}\u0000${defenderId}`);
       if (!analysis || analysis.maxDamage <= 0) return false;
+      // An opponent that has not entered yet has no tracked HP; assume it arrives at full HP.
+      const defenderHp =
+        state.hp.get(defenderId) ??
+        (defenderEntry.combatant.currentHp > 0
+          ? defenderEntry.combatant.currentHp
+          : analysis.defenderMaxHp);
       const turnsToKo = Math.max(1, Math.ceil(defenderHp / analysis.maxDamage));
       const opponentTurns = Math.max(
         0,

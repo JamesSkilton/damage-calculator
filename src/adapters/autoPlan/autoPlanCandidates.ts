@@ -22,6 +22,8 @@ export interface Candidate {
   turns: number;
   faintProbability: number;
   hpDistribution: AutoPlanHpDistribution;
+  /** A deliberate partial line that weakens the opponent so another party member can finish it. */
+  chip?: boolean;
   conditionalPlan?: AutoPlanConditionalPlan;
   conditionalOutcomes?: readonly AutoPlanLine[];
 }
@@ -144,6 +146,7 @@ function candidateStateKey(candidate: Candidate): string {
     statuses: end?.statuses,
     items: end?.items,
     boosts: end?.boosts,
+    types: end?.types,
     eatenBerries: end?.eatenBerries,
     field: end?.field,
     sleepServed: candidate.line.sleepServed,

@@ -144,13 +144,13 @@ describe('battle planner AI graph', () => {
     expect(html).toContain('View Tackle AI details');
   });
 
-  it('passes Berry history to the graph for the current step', () => {
+  it('uses Berry history from before the turn, not from an earlier move in the same turn', () => {
     const team = createTeamDraft(9);
     const tackle = createMoveDraft('Tackle');
     const belch = createMoveDraft('Belch');
     const fakeOut = createMoveDraft('Fake Out');
     const defender = { ...team.defender, item: 'Kee Berry' };
-    const renderPlan = (hitFirst: boolean) =>
+    const renderPlan = (hitFirst: boolean, endTurn = false) =>
       render(
         <BattlePlanner
           generation={9}
@@ -191,6 +191,15 @@ describe('battle planner AI graph', () => {
                   },
                 ]
               : []),
+            ...(endTurn
+              ? [
+                  {
+                    id: 'end',
+                    actor: 'attacker' as const,
+                    type: 'end-turn' as const,
+                  },
+                ]
+              : []),
             { id: 'ai', actor: 'defender', type: 'move', move: belch },
           ]}
           onActionsChange={() => {}}
@@ -208,7 +217,18 @@ describe('battle planner AI graph', () => {
       ),
     ).toBeInTheDocument();
     before.unmount();
-    renderPlan(true);
+    const sameTurn = renderPlan(true);
+    fireEvent.click(screen.getByText('Move probabilities and decision graph'));
+    fireEvent.click(
+      screen.getByRole('button', { name: 'View Belch AI details' }),
+    );
+    expect(
+      within(screen.getByRole('dialog')).getByText(
+        /Belch fails without an eaten Berry: never/,
+      ),
+    ).toBeInTheDocument();
+    sameTurn.unmount();
+    renderPlan(true, true);
     fireEvent.click(screen.getByText('Move probabilities and decision graph'));
     fireEvent.click(
       screen.getByRole('button', { name: 'View Belch AI details' }),
@@ -232,6 +252,85 @@ describe('battle planner AI graph', () => {
         screen.getByText(/Run & Bun AI suggests Body Slam/),
       ).toHaveTextContent('Pre-selected.');
     });
+  });
+
+  it('keeps the AI choice stable when the player changes their move within the turn', async () => {
+    const team = createTeamDraft(9);
+    const defender = { ...team.defender, item: 'Kee Berry' };
+    const tackle = createMoveDraft('Tackle');
+    const thunderbolt = createMoveDraft('Thunderbolt');
+    const belch = createMoveDraft('Belch');
+    const bodySlam = createMoveDraft('Body Slam');
+
+    function Harness() {
+      const [actions, setActions] = useState<BattlePlanAction[]>([
+        { id: 'hit', actor: 'attacker', type: 'move', move: tackle },
+        {
+          id: 'ai',
+          actor: 'defender',
+          type: 'move',
+          move: { ...bodySlam, aiSuggested: true },
+        },
+      ]);
+      return (
+        <>
+          <button
+            onClick={() =>
+              setActions((current) =>
+                current.map((action) =>
+                  action.id === 'hit' && action.type === 'move'
+                    ? { ...action, move: thunderbolt }
+                    : action,
+                ),
+              )
+            }
+          >
+            Use Thunderbolt
+          </button>
+          <BattlePlanner
+            generation={9}
+            attacker={team.attacker}
+            defender={defender}
+            field={createBattleFieldDraft(9)}
+            attackerRoster={[
+              {
+                id: 'attacker',
+                label: 'Attacker',
+                source: 'current',
+                combatant: team.attacker,
+                moves: [tackle, thunderbolt],
+              },
+            ]}
+            defenderRoster={[
+              {
+                id: 'defender',
+                label: 'Defender',
+                source: 'current',
+                combatant: defender,
+                moves: [belch, bodySlam],
+              },
+            ]}
+            attackerRosterId="attacker"
+            defenderRosterId="defender"
+            availableMoves={[]}
+            attackerMoves={[tackle, thunderbolt]}
+            defenderMoves={[belch, bodySlam]}
+            actions={actions}
+            onActionsChange={setActions}
+            onBack={() => {}}
+          />
+        </>
+      );
+    }
+
+    render(<Harness />);
+    expect(
+      screen.getByText(/Run & Bun AI suggests Body Slam/),
+    ).toHaveTextContent('Pre-selected.');
+    fireEvent.click(screen.getByRole('button', { name: 'Use Thunderbolt' }));
+    expect(
+      screen.getByText(/Run & Bun AI suggests Body Slam/),
+    ).toHaveTextContent('Pre-selected.');
   });
 
   it('does not replace a move the user selected manually', async () => {

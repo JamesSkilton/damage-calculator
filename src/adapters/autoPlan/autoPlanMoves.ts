@@ -121,6 +121,7 @@ export function orderMovesForSearch(
   field: BattleField,
   moves: readonly BattlePlanMove[],
   opponentMoves: readonly BattlePlanMove[],
+  useCurrentTypes = false,
 ): BattlePlanMove[] {
   const breakdowns = cachedBattleCalcBreakdowns({
     generation,
@@ -128,6 +129,8 @@ export function orderMovesForSearch(
     defender,
     field,
     moves,
+    attackerTypes: useCurrentTypes ? attacker.types : undefined,
+    defenderTypes: useCurrentTypes ? defender.types : undefined,
   });
   let attackerSpeed = 0;
   let defenderSpeed = 0;
@@ -245,6 +248,7 @@ interface DefenderChoiceInput {
   firstTurnOut: boolean;
   berry: 'yes' | 'no' | 'maybe';
   useRunAndBunAi: boolean;
+  useCurrentTypes?: boolean;
 }
 
 interface RankedDefenderMove {
@@ -271,6 +275,7 @@ export function rankDefenderMoves(
       playerMoves: input.playerMoves.map((move) => move.name),
       firstTurnOut: input.firstTurnOut,
       aiBerryEaten: input.berry,
+      useCombatantTypes: input.useCurrentTypes,
     });
     const ranked = prediction.moves.flatMap((predictionMove) => {
       const move = moves.find(
@@ -286,6 +291,8 @@ export function rankDefenderMoves(
     defender: input.player,
     field: input.field,
     moves,
+    attackerTypes: input.useCurrentTypes ? input.ai.types : undefined,
+    defenderTypes: input.useCurrentTypes ? input.player.types : undefined,
   });
   return breakdowns
     .map((breakdown) => ({

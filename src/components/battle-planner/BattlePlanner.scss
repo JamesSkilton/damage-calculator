@@ -17,6 +17,58 @@
   letter-spacing: 0.08em;
 }
 
+.battle-plan-progress {
+  display: grid;
+  gap: 0.75rem;
+  padding: 1rem;
+  background: var(--bs-tertiary-bg);
+  border: 1px solid var(--bs-border-color);
+  border-radius: 0.5rem;
+}
+
+.battle-plan-progress-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.battle-plan-progress-track {
+  height: 0.5rem;
+  overflow: hidden;
+  background: var(--bs-border-color);
+  border-radius: 999px;
+}
+
+.battle-plan-progress-indicator {
+  height: 100%;
+  background: var(--bs-success);
+  border-radius: inherit;
+  transition: width 0.2s ease-out;
+}
+
+.battle-plan-progress-indicator.is-indeterminate {
+  width: 35%;
+  animation: battle-plan-search 1.8s ease-in-out infinite alternate;
+}
+
+@keyframes battle-plan-search {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(185%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .battle-plan-progress-indicator {
+    animation: none;
+    transition: none;
+  }
+}
+
 .battle-plan-switch-sprite {
   width: 1.75rem;
   height: 1.75rem;

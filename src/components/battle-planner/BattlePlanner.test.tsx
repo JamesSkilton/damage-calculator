@@ -2,16 +2,46 @@
 
 import { useState, type ComponentProps } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import { buildBattlePlanResults } from 'adapters/battlePlan';
+import { buildFullAutoPlan, type FullAutoPlanInput } from 'adapters/autoPlan';
+import type { AutoPlanWorkerMessage } from './autoPlanWorkerMessages';
 import type { BattlePlanAction } from 'domain/battlePlan';
 import { createBattleFieldDraft } from '../combatant/shared/battleFieldDraft';
 import { createTeamDraft } from '../combatant/shared/combatantDraft';
 import { createMoveDraft } from '../combatant/moves/moveDraft';
 import { createMoveOption } from '../combatant/moves/moveOptions';
 import BattlePlanner from './BattlePlanner';
+
+class TestPlannerWorker {
+  static latest: TestPlannerWorker;
+  onmessage: ((event: MessageEvent<AutoPlanWorkerMessage>) => void) | null =
+    null;
+  onerror: ((event: ErrorEvent) => void) | null = null;
+  postMessage = vi.fn<(input: FullAutoPlanInput) => void>();
+  terminate = vi.fn();
+
+  constructor() {
+    TestPlannerWorker.latest = this;
+  }
+
+  send(data: AutoPlanWorkerMessage) {
+    act(() =>
+      this.onmessage?.({ data } as MessageEvent<AutoPlanWorkerMessage>),
+    );
+  }
+}
+
+afterEach(() => vi.unstubAllGlobals());
 
 describe('battle planner turn summary', () => {
   const team = createTeamDraft(9);
@@ -341,7 +371,183 @@ describe('battle planner turn summary', () => {
     unmount();
   });
 
+  it('plans from completed actions without replacing the entered turns', () => {
+    vi.stubGlobal('Worker', TestPlannerWorker);
+    const onActionsChange = vi.fn();
+    const onAutoPlanPartyChange = vi.fn();
+    const onStartingAttackerChange = vi.fn();
+    const { unmount } = render(
+      <BattlePlanner
+        {...base}
+        availableMoves={[]}
+        attackerMoves={[move]}
+        defenderMoves={[]}
+        actions={[hit, end]}
+        onActionsChange={onActionsChange}
+        onAutoPlanPartyChange={onAutoPlanPartyChange}
+        onStartingAttackerChange={onStartingAttackerChange}
+        onBack={() => {}}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Plan from here' }));
+    const worker = TestPlannerWorker.latest;
+    const input = worker.postMessage.mock.calls[0][0];
+    expect(input.continuationActions).toEqual([hit, end]);
+    const plan = buildFullAutoPlan(input);
+    expect(plan.actions.length).toBeGreaterThan(2);
+    worker.send({
+      type: 'result',
+      plan: { ...plan, itemChanges: { attacker: 'Choice Band' } },
+    });
+    expect(onActionsChange).toHaveBeenCalledWith(
+      expect.arrayContaining([hit, end]),
+    );
+    expect(onActionsChange.mock.calls[0][0].slice(0, 2)).toEqual([hit, end]);
+    expect(onAutoPlanPartyChange).not.toHaveBeenCalled();
+    expect(onStartingAttackerChange).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Plan from here' }));
+    expect(
+      TestPlannerWorker.latest.postMessage.mock.calls[0][0].attackerRoster[0]
+        .combatant.item,
+    ).toBeUndefined();
+    unmount();
+  });
+
+  it('asks for an unfinished turn to be closed before continuing', () => {
+    vi.stubGlobal('Worker', TestPlannerWorker);
+    const { unmount } = render(
+      <BattlePlanner
+        {...base}
+        availableMoves={[]}
+        attackerMoves={[move]}
+        defenderMoves={[]}
+        actions={[hit]}
+        onActionsChange={() => {}}
+        onBack={() => {}}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Plan from here' }));
+    expect(screen.getByText('Complete the current turn first.')).toBeVisible();
+    unmount();
+  });
+
+  it('offers setup changes separately from mid-battle continuation', () => {
+    vi.stubGlobal('Worker', TestPlannerWorker);
+    const onActionsChange = vi.fn();
+    const onAutoPlanPartyChange = vi.fn();
+    const { unmount } = render(
+      <BattlePlanner
+        {...base}
+        attackerRoster={[
+          { ...attackerRoster[0], source: 'party' },
+          {
+            ...attackerRoster[0],
+            id: 'box',
+            label: 'Box Pokémon',
+            source: 'box',
+          },
+        ]}
+        availableMoves={[]}
+        attackerMoves={[move]}
+        defenderMoves={[]}
+        actions={[hit, end]}
+        onActionsChange={onActionsChange}
+        onAutoPlanPartyChange={onAutoPlanPartyChange}
+        onBack={() => {}}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText('Continue with'), {
+      target: { value: 'adjust' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Plan from here' }));
+    expect(TestPlannerWorker.latest.postMessage.mock.calls[0][0]).toMatchObject(
+      {
+        continuationActions: [hit, end],
+        allowContinuationSetupChanges: true,
+      },
+    );
+    const worker = TestPlannerWorker.latest;
+    const plan = buildFullAutoPlan(worker.postMessage.mock.calls[0][0]);
+    const itemChange: BattlePlanAction = {
+      id: 'items',
+      type: 'state',
+      actor: 'attacker',
+      itemChanges: { attacker: 'Oran Berry' },
+    };
+    const switchAction: BattlePlanAction = {
+      id: 'switch-box',
+      type: 'switch',
+      actor: 'attacker',
+      targetPokemonId: 'box',
+    };
+    worker.send({
+      type: 'result',
+      plan: {
+        ...plan,
+        actions: [hit, end, itemChange, switchAction],
+        itemChanges: { attacker: 'Oran Berry' },
+      },
+    });
+    expect(onAutoPlanPartyChange).toHaveBeenCalledWith(['attacker', 'box']);
+    expect(onActionsChange).toHaveBeenCalledWith([
+      hit,
+      end,
+      itemChange,
+      switchAction,
+    ]);
+    fireEvent.click(screen.getByRole('button', { name: 'Plan from here' }));
+    expect(
+      TestPlannerWorker.latest.postMessage.mock.calls[0][0].attackerRoster[0]
+        .combatant.item,
+    ).toBeUndefined();
+    unmount();
+  });
+
+  it('carries items assigned during a plan into the next fight', () => {
+    const onContinue =
+      vi.fn<
+        NonNullable<ComponentProps<typeof BattlePlanner>['onContinueFight']>
+      >();
+    const actions: BattlePlanAction[] = [
+      hit,
+      end,
+      {
+        id: 'items',
+        type: 'state',
+        actor: 'attacker',
+        itemChanges: { attacker: 'Leftovers' },
+      },
+    ];
+    const { unmount } = render(
+      <BattlePlanner
+        {...base}
+        availableMoves={[]}
+        attackerMoves={[move]}
+        defenderMoves={[]}
+        actions={actions}
+        onActionsChange={() => {}}
+        onBack={() => {}}
+        nextFightName="Next trainer"
+        onContinueFight={onContinue}
+      />,
+    );
+    expect(screen.getByText('Attacker: give Leftovers')).toBeVisible();
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Continue to next fight' }),
+    );
+    expect(onContinue).toHaveBeenCalledOnce();
+    expect(onContinue.mock.calls[0][0].roster[0].combatant.item).toBe(
+      'Leftovers',
+    );
+    expect(onContinue.mock.calls[0][0].partyState.attacker.item).toBe(
+      'Leftovers',
+    );
+    unmount();
+  });
+
   it('shows conditional responses for a zero-risk auto plan', () => {
+    vi.stubGlobal('Worker', TestPlannerWorker);
     const { unmount } = render(
       <BattlePlanner
         {...base}
@@ -361,6 +567,32 @@ describe('battle planner turn summary', () => {
       },
     );
     fireEvent.click(screen.getByRole('button', { name: 'Auto plan battle' }));
+    const worker = TestPlannerWorker.latest;
+    worker.send({
+      type: 'progress',
+      progress: {
+        message: 'Search complete',
+        completed: 2,
+        skipped: 2,
+        total: 4,
+      },
+    });
+    expect(screen.getByRole('progressbar')).toHaveAttribute(
+      'aria-valuenow',
+      '99',
+    );
+    worker.send({
+      type: 'result',
+      plan: {
+        ...buildFullAutoPlan(worker.postMessage.mock.calls[0][0]),
+        outcome: 'guaranteed-ko',
+        notes: ['Example plan summary note'],
+      },
+    });
+    expect(screen.getByRole('progressbar')).toHaveAttribute(
+      'aria-valuenow',
+      '100',
+    );
 
     expect(
       screen.getByText('Show conditional safety-tier responses'),
@@ -368,6 +600,257 @@ describe('battle planner turn summary', () => {
     expect(
       screen.getByText(/The tree covers this matchup/),
     ).toBeInTheDocument();
+    expect(
+      screen.queryByText(/Defeats the whole opposing party/),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText('Example plan summary note'),
+    ).not.toBeInTheDocument();
+    unmount();
+  });
+
+  it('does not apply a fallback plan that fails the requested safety setting', () => {
+    vi.stubGlobal('Worker', TestPlannerWorker);
+    const onActionsChange = vi.fn();
+    const onAutoPlanPartyChange = vi.fn();
+    const { unmount } = render(
+      <BattlePlanner
+        {...base}
+        availableMoves={[]}
+        attackerMoves={[move]}
+        defenderMoves={[]}
+        actions={[]}
+        onActionsChange={onActionsChange}
+        onAutoPlanPartyChange={onAutoPlanPartyChange}
+        onBack={() => {}}
+      />,
+    );
+
+    fireEvent.change(screen.getByLabelText('Auto plan safety'), {
+      target: { value: 'no-death' },
+    });
+    expect(
+      screen.getByText(/three highest-ranked opponent moves/),
+    ).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Auto plan battle' }));
+    const worker = TestPlannerWorker.latest;
+    worker.send({
+      type: 'result',
+      plan: {
+        ...buildFullAutoPlan(worker.postMessage.mock.calls[0][0]),
+        actions: [hit],
+        outcome: 'risky-ko',
+        safetyTierAchieved: 'any',
+      },
+    });
+
+    expect(onActionsChange).not.toHaveBeenCalled();
+    expect(onAutoPlanPartyChange).not.toHaveBeenCalled();
+    expect(
+      screen.getByText('No plan found at the requested safety setting.'),
+    ).toBeVisible();
+    expect(screen.getByText(/less safe plan was not applied/)).toBeVisible();
+    unmount();
+  });
+
+  it('exports the current plan alongside the original auto-plan attempt', async () => {
+    vi.stubGlobal('Worker', TestPlannerWorker);
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+
+    function Harness() {
+      const [actions, setActions] = useState<BattlePlanAction[]>([]);
+      return (
+        <>
+          <button onClick={() => setActions([hit, end])}>
+            Set manual plan
+          </button>
+          <BattlePlanner
+            {...base}
+            currentFightName="Example trainer"
+            availableMoves={[]}
+            attackerMoves={[move]}
+            defenderMoves={[]}
+            actions={actions}
+            onActionsChange={setActions}
+            onBack={() => {}}
+          />
+        </>
+      );
+    }
+
+    const { unmount } = render(<Harness />);
+    fireEvent.change(screen.getByLabelText('Auto plan safety'), {
+      target: { value: 'no-death' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Auto plan battle' }));
+    const worker = TestPlannerWorker.latest;
+    worker.send({
+      type: 'result',
+      plan: {
+        ...buildFullAutoPlan(worker.postMessage.mock.calls[0][0]),
+        actions: [hit],
+        outcome: 'risky-ko',
+        safetyTierAchieved: 'any',
+        itemChanges: { attacker: undefined },
+        decisionTrace: [
+          {
+            decision: 'matchup',
+            option: 'Tackle',
+            cost: 1,
+            status: 'rejected',
+            reason: 'unsafe roll',
+          },
+        ],
+      },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Set manual plan' }));
+    fireEvent.change(screen.getByLabelText('Auto plan safety'), {
+      target: { value: 'any' },
+    });
+    fireEvent.click(screen.getByText('Share plan summary'));
+    fireEvent.click(screen.getByRole('button', { name: 'Generate summary' }));
+
+    const summary = screen.getByLabelText(
+      'Plan summary',
+    ) as HTMLTextAreaElement;
+    expect(JSON.parse(summary.value)).toMatchObject({
+      fightName: 'Example trainer',
+      currentBattle: {
+        input: { safety: 'any' },
+        actions: [{ id: 'hit', move: { name: 'Tackle' } }, { id: 'end' }],
+        results: expect.arrayContaining([
+          expect.objectContaining({
+            actionId: 'hit',
+            attackerHp: expect.any(Object),
+          }),
+        ]),
+      },
+      lastAutoPlan: {
+        input: { safety: 'no-death' },
+        result: {
+          safetyTierAchieved: 'any',
+          itemChanges: { attacker: null },
+          decisionTraceCount: 1,
+          detailsIncluded: false,
+        },
+      },
+    });
+    expect(summary.value).not.toContain('unsafe roll');
+    fireEvent.click(
+      screen.getByLabelText(
+        /Include full search trace and conditional responses/,
+      ),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Generate summary' }));
+    expect(summary.value).toContain('unsafe roll');
+    fireEvent.click(screen.getByRole('button', { name: 'Copy summary' }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(summary.value));
+    expect(screen.getByText('Copied.')).toBeVisible();
+    writeText.mockRejectedValueOnce(new Error('Clipboard denied'));
+    fireEvent.click(screen.getByRole('button', { name: 'Copy summary' }));
+    await waitFor(() =>
+      expect(screen.getByText(/copy it manually/)).toBeVisible(),
+    );
+    unmount();
+  });
+
+  it('reports progress, uses the selected width and cancels without applying a result', () => {
+    vi.stubGlobal('Worker', TestPlannerWorker);
+    const onActionsChange = vi.fn();
+    const { unmount } = render(
+      <BattlePlanner
+        {...base}
+        availableMoves={[]}
+        attackerMoves={[move]}
+        defenderMoves={[]}
+        actions={[]}
+        onActionsChange={onActionsChange}
+        onBack={() => {}}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText('Auto plan search width'), {
+      target: { value: '1' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Auto plan battle' }));
+    const worker = TestPlannerWorker.latest;
+    expect(worker.postMessage.mock.calls[0][0].beamWidth).toBe(1);
+    worker.send({
+      type: 'progress',
+      progress: {
+        message: 'searching battle step 2',
+        completed: 1,
+        skipped: 0,
+        total: 4,
+      },
+    });
+    expect(
+      screen.getByRole('progressbar', { name: 'Auto plan progress' }),
+    ).toHaveAttribute('aria-valuenow', '25');
+    expect(
+      screen.getByText(
+        /1 of 4 possible checks settled \(1 completed, 0 skipped\)/,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'searching battle step 2',
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel auto plan' }));
+    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
+    expect(worker.terminate).toHaveBeenCalledOnce();
+    worker.send({
+      type: 'result',
+      plan: buildFullAutoPlan(worker.postMessage.mock.calls[0][0]),
+    });
+    expect(onActionsChange).not.toHaveBeenCalled();
+    expect(screen.getByText('Auto planning cancelled.')).toBeInTheDocument();
+    unmount();
+  });
+
+  it('does not apply a result after the plan changes during search', () => {
+    vi.stubGlobal('Worker', TestPlannerWorker);
+    const onActionsChange = vi.fn();
+    const props = {
+      ...base,
+      availableMoves: [],
+      attackerMoves: [move],
+      defenderMoves: [],
+      actions: [] as BattlePlanAction[],
+      onActionsChange,
+      onBack: () => {},
+    };
+    const { rerender, unmount } = render(<BattlePlanner {...props} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Auto plan battle' }));
+    const worker = TestPlannerWorker.latest;
+    rerender(<BattlePlanner {...props} actions={[hit]} />);
+    worker.send({
+      type: 'result',
+      plan: buildFullAutoPlan(worker.postMessage.mock.calls[0][0]),
+    });
+    expect(onActionsChange).not.toHaveBeenCalled();
+    expect(screen.getByText('Plan not applied.')).toBeInTheDocument();
+    unmount();
+  });
+
+  it('shows worker failures and lets the user retry', () => {
+    vi.stubGlobal('Worker', TestPlannerWorker);
+    const { unmount } = render(
+      <BattlePlanner
+        {...base}
+        availableMoves={[]}
+        attackerMoves={[move]}
+        defenderMoves={[]}
+        actions={[]}
+        onActionsChange={() => {}}
+        onBack={() => {}}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Auto plan battle' }));
+    TestPlannerWorker.latest.send({ type: 'error', message: 'Search failed' });
+    expect(screen.getByText('Search failed')).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Auto plan battle' }),
+    ).toBeEnabled();
     unmount();
   });
 

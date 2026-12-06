@@ -45,6 +45,27 @@ describe('predictAiGraph', () => {
       unsupported: ['Belch: Berry may have been eaten'],
     });
   });
+
+  it('uses the player types when predicting poison moves', () => {
+    const { input } = legacyParityFixtures.find(
+      (item) => item.id === 'gen9-comet-punch',
+    )!;
+    const graph = predictAiGraph({
+      generation: 9,
+      ai: input.attacker,
+      player: { ...input.defender, types: ['Steel'] },
+      field: input.field,
+      aiHp: 100,
+      playerHp: 100,
+      aiMoves: ['Toxic', 'Tackle'],
+      playerMoves: ['Tackle'],
+      firstTurnOut: true,
+    });
+
+    expect(graph.unsupported).toEqual([]);
+    expect(graph.moves.find((move) => move.name === 'Toxic')?.chance).toBe(0);
+    expect(graph.moves[0].name).toBe('Tackle');
+  });
 });
 
 describe('chooseAiSwitchIn', () => {

@@ -20,6 +20,7 @@ export type {
   AutoPlanInput,
   AutoPlanMatchupEstimate,
   AutoPlanOutcome,
+  AutoPlanProgress,
   AutoPlanResult,
   AutoPlanSafety,
   AvailableItem,

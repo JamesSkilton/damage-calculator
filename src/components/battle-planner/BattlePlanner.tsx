@@ -29,12 +29,15 @@ import type { RankedSwitchIn } from 'ai/runAndBunAi';
 import { useActiveAiProfile } from '../../nuzlocke/useActiveAiProfile';
 import { useActiveInventory } from '../../nuzlocke/useActiveInventory';
 import {
-  buildFullAutoPlan,
   type AutoPlanResult,
+  type AutoPlanProgress,
   type AutoPlanConditionalPlan,
   type AutoPlanDecisionTraceEntry,
   type AutoPlanSafety,
+  type FullAutoPlanInput,
 } from 'adapters/autoPlan';
+import type { AutoPlanWorkerMessage } from './autoPlanWorkerMessages';
+import { formatPlanDiagnostic, type AutoPlanAttempt } from './planDiagnostic';
 import type {
   BattleStatId,
   BattleStatusName,
@@ -343,15 +346,45 @@ export default function BattlePlanner({
   const aiProfile = useActiveAiProfile();
   const inventory = useActiveInventory();
   const [autoPlanSummary, setAutoPlanSummary] = useState<{
-    headline: string;
-    notes: readonly string[];
+    headline?: string;
+    notes?: readonly string[];
     decisionTrace?: readonly AutoPlanDecisionTraceEntry[];
     conditionalPlan?: AutoPlanConditionalPlan;
   }>();
   const [showAutoPlanTrace, setShowAutoPlanTrace] = useState(false);
+  const [lastAutoPlanAttempt, setLastAutoPlanAttempt] =
+    useState<AutoPlanAttempt>();
+  const [includeDiagnosticDetails, setIncludeDiagnosticDetails] =
+    useState(false);
+  const [diagnosticText, setDiagnosticText] = useState('');
+  const [copyDiagnosticStatus, setCopyDiagnosticStatus] = useState('');
   const [autoPlanSafety, setAutoPlanSafety] = useState<AutoPlanSafety>('any');
+  const [autoPlanWidth, setAutoPlanWidth] = useState(3);
+  const [autoPlanProgress, setAutoPlanProgress] = useState<
+    AutoPlanProgress & { finished: boolean }
+  >();
+  const autoPlanRunning =
+    autoPlanProgress !== undefined && !autoPlanProgress.finished;
+  const progressPercent = autoPlanProgress?.finished
+    ? 100
+    : autoPlanProgress && autoPlanProgress.total > 0
+      ? Math.min(
+          99,
+          Math.floor(
+            ((autoPlanProgress.completed + autoPlanProgress.skipped) /
+              autoPlanProgress.total) *
+              100,
+          ),
+        )
+      : undefined;
+  const autoPlanWorker = useRef<Worker | null>(null);
+  const latestPlanKey = useRef('');
+  useEffect(() => () => autoPlanWorker.current?.terminate(), []);
   const [healingBreak, setHealingBreak] = useState(false);
   const [continuationError, setContinuationError] = useState<string>();
+  const [continuationSetup, setContinuationSetup] = useState<
+    'fixed' | 'adjust'
+  >('fixed');
   const [attackerItemOverrides, setAttackerItemOverrides] = useState<
     Record<string, string>
   >({});
@@ -438,6 +471,25 @@ export default function BattlePlanner({
   const originalLeadFainted =
     originalLeadState?.maxHp !== undefined && originalLeadState.hp.max === 0;
   const fixedLead = lockAttackerLead && !originalLeadFainted;
+  const autoPlanInput: FullAutoPlanInput = {
+    generation,
+    field,
+    attackerRoster: attackerRosterWithItems,
+    defenderRoster,
+    futureDefenderRoster,
+    attackerRosterId: activeStartingIds.attacker,
+    defenderRosterId: activeStartingIds.defender,
+    useRunAndBunAi: aiProfile === 'run-and-bun',
+    initialPartyState,
+    lockStartingAttacker: fixedLead,
+    safety: autoPlanSafety,
+    availableItems: inventory,
+    beamWidth: autoPlanWidth,
+  };
+  const planKey = JSON.stringify([autoPlanInput, actions]);
+  useEffect(() => {
+    latestPlanKey.current = planKey;
+  }, [planKey]);
 
   // Field and status in effect before the given step, including any "Set state" corrections.
   const fieldBefore = (index: number): BattleField =>
@@ -471,11 +523,15 @@ export default function BattlePlanner({
                 combatant.ability === 'Unburden' ? false : combatant.abilityOn,
             }
           : combatant;
+    const itemAtStep =
+      entry && results[index - 1]
+        ? results[index - 1].heldItems[entry.id]
+        : next.item;
     const held =
       entry &&
       (results[index - 1]?.items[entry.id] ?? carried?.itemState) === 'consumed'
         ? { ...next, item: undefined }
-        : next;
+        : { ...next, item: itemAtStep };
     const unburden =
       entry && held.ability === 'Unburden' && results[index - 1]
         ? {
@@ -713,33 +769,158 @@ export default function BattlePlanner({
     }));
   };
 
-  const describeOutcome = (plan: AutoPlanResult) => {
-    if (plan.outcome === 'guaranteed-ko') {
-      return `Defeats the whole opposing party in ${plan.turns} turns, with no Pokémon at risk.`;
+  // Plans the whole battle: best lead, held items, switches and the AI's predicted replacements.
+  const runFullAutoPlan = (continueFromHere = false) => {
+    if (!continueFromHere && !confirmReplace()) return;
+    if (continueFromHere) {
+      const lastEndTurn = actions
+        .map((action) => action.type)
+        .lastIndexOf('end-turn');
+      if (
+        actions
+          .slice(lastEndTurn + 1)
+          .some((action) => action.type === 'move' || action.type === 'switch')
+      ) {
+        setAutoPlanSummary({
+          headline: 'Complete the current turn first.',
+          notes: ['Close the turn before planning the rest of the fight.'],
+        });
+        return;
+      }
     }
-    if (plan.outcome === 'risky-ko') {
-      return `Defeats the whole opposing party in ${plan.turns} turns, but a damage roll could faint one of yours.`;
+    const planningInput = continueFromHere
+      ? {
+          ...autoPlanInput,
+          continuationActions: actions,
+          allowContinuationSetupChanges: continuationSetup === 'adjust',
+        }
+      : autoPlanInput;
+    const attempt: AutoPlanAttempt = {
+      fightName: currentFightName,
+      input: planningInput,
+      status: 'running',
+    };
+    setLastAutoPlanAttempt(attempt);
+    setAutoPlanSummary(undefined);
+    setAutoPlanProgress({
+      message: 'Starting planner...',
+      completed: 0,
+      skipped: 0,
+      total: 0,
+      finished: false,
+    });
+    let worker: Worker;
+    try {
+      worker = new Worker(new URL('./autoPlanWorker.ts', import.meta.url), {
+        type: 'module',
+      });
+      autoPlanWorker.current = worker;
+      worker.onmessage = (event: MessageEvent<AutoPlanWorkerMessage>) => {
+        if (autoPlanWorker.current !== worker) return;
+        if (event.data.type === 'progress') {
+          setAutoPlanProgress({ ...event.data.progress, finished: false });
+          return;
+        }
+        worker.terminate();
+        autoPlanWorker.current = null;
+        if (event.data.type === 'error') {
+          setLastAutoPlanAttempt({
+            ...attempt,
+            status: 'failed',
+            error: event.data.message,
+          });
+          setAutoPlanProgress(undefined);
+          setAutoPlanSummary({
+            headline: 'Auto planning failed.',
+            notes: [event.data.message],
+          });
+        } else {
+          setLastAutoPlanAttempt({
+            ...attempt,
+            status: 'completed',
+            result: event.data.plan,
+          });
+          setAutoPlanProgress(
+            (current) =>
+              current && {
+                ...current,
+                message: 'Search complete',
+                finished: true,
+              },
+          );
+          if (latestPlanKey.current !== planKey) {
+            setAutoPlanSummary({
+              headline: 'Plan not applied.',
+              notes: [
+                'The battle or plan changed while searching. Run auto plan again.',
+              ],
+            });
+          } else {
+            applyAutoPlan(event.data.plan, continueFromHere);
+          }
+        }
+      };
+      worker.onerror = (event) => {
+        if (autoPlanWorker.current !== worker) return;
+        worker.terminate();
+        autoPlanWorker.current = null;
+        setAutoPlanProgress(undefined);
+        setLastAutoPlanAttempt({
+          ...attempt,
+          status: 'failed',
+          error: event.message || 'The planner worker could not start.',
+        });
+        setAutoPlanSummary({
+          headline: 'Auto planning failed.',
+          notes: [event.message || 'The planner worker could not start.'],
+        });
+      };
+      worker.onmessageerror = () => {
+        if (autoPlanWorker.current !== worker) return;
+        worker.terminate();
+        autoPlanWorker.current = null;
+        setAutoPlanProgress(undefined);
+        setLastAutoPlanAttempt({
+          ...attempt,
+          status: 'failed',
+          error: 'The planner returned an unreadable response.',
+        });
+        setAutoPlanSummary({
+          headline: 'Auto planning failed.',
+          notes: ['The planner returned an unreadable response.'],
+        });
+      };
+      worker.postMessage(planningInput);
+    } catch (error) {
+      autoPlanWorker.current?.terminate();
+      autoPlanWorker.current = null;
+      setAutoPlanProgress(undefined);
+      setLastAutoPlanAttempt({
+        ...attempt,
+        status: 'failed',
+        error: error instanceof Error ? error.message : String(error),
+      });
+      setAutoPlanSummary({
+        headline: 'Auto planning failed.',
+        notes: [error instanceof Error ? error.message : String(error)],
+      });
     }
-    return 'No line found that defeats the whole opposing party.';
   };
 
-  // Plans the whole battle: best lead, held items, switches and the AI's predicted replacements.
-  const runFullAutoPlan = () => {
-    if (!confirmReplace()) return;
-    const plan = buildFullAutoPlan({
-      generation,
-      field,
-      attackerRoster: attackerRosterWithItems,
-      defenderRoster,
-      futureDefenderRoster,
-      attackerRosterId: activeStartingIds.attacker,
-      defenderRosterId: activeStartingIds.defender,
-      useRunAndBunAi: aiProfile === 'run-and-bun',
-      initialPartyState,
-      lockStartingAttacker: fixedLead,
-      safety: autoPlanSafety,
-      availableItems: inventory,
-    });
+  const applyAutoPlan = (plan: AutoPlanResult, continueFromHere = false) => {
+    if (
+      autoPlanSafety !== 'any' &&
+      plan.safetyTierAchieved !== autoPlanSafety
+    ) {
+      setAutoPlanSummary({
+        headline: 'No plan found at the requested safety setting.',
+        notes: [
+          'A less safe plan was not applied. Try a wider search or choose a less strict safety setting.',
+        ],
+        decisionTrace: plan.decisionTrace,
+      });
+      return;
+    }
     if (plan.actions.length === 0) {
       setAutoPlanSummary({
         headline: 'No plan found.',
@@ -749,48 +930,68 @@ export default function BattlePlanner({
       return;
     }
 
-    const partyIds = [
-      ...new Set([
-        plan.startingAttackerId ?? activeStartingIds.attacker,
-        ...plan.actions.flatMap((action) =>
-          action.actor === 'attacker' && action.type === 'switch'
-            ? [action.targetPokemonId]
-            : [],
-        ),
-      ]),
-    ];
-    const carriedPartyIds = initialPartyState
-      ? attackerRosterWithItems
-          .filter((entry) => entry.source === 'party')
-          .map((entry) => entry.id)
-      : [];
-    const partyError = onAutoPlanPartyChange?.([
-      ...new Set([...carriedPartyIds, ...partyIds]),
-    ]);
-    if (partyError) {
-      setAutoPlanSummary({
-        headline: 'Party not updated.',
-        notes: [partyError],
-        decisionTrace: plan.decisionTrace,
-        conditionalPlan: plan.conditionalPlan,
-      });
-      return;
-    }
+    if (!continueFromHere || continuationSetup === 'adjust') {
+      const partyIds = [
+        ...new Set([
+          plan.startingAttackerId ?? activeStartingIds.attacker,
+          ...plan.actions.flatMap((action) =>
+            action.actor === 'attacker' && action.type === 'switch'
+              ? [action.targetPokemonId]
+              : action.actor === 'attacker' &&
+                  action.type === 'move' &&
+                  action.pokemonId
+                ? [action.pokemonId]
+                : [],
+          ),
+        ]),
+      ];
+      const carriedPartyIds =
+        initialPartyState || continueFromHere
+          ? attackerRosterWithItems
+              .filter((entry) => entry.source === 'party')
+              .map((entry) => entry.id)
+          : [];
+      const desiredPartyIds = [...new Set([...carriedPartyIds, ...partyIds])];
+      const additions = desiredPartyIds.some(
+        (id) =>
+          id !== activeStartingIds.attacker &&
+          attackerRosterWithItems.some(
+            (entry) => entry.id === id && entry.source === 'box',
+          ),
+      );
+      const partyError =
+        !continueFromHere || additions
+          ? onAutoPlanPartyChange?.(desiredPartyIds)
+          : undefined;
+      if (partyError) {
+        setAutoPlanSummary({
+          headline: 'Party not updated.',
+          notes: [partyError],
+          decisionTrace: plan.decisionTrace,
+          conditionalPlan: plan.conditionalPlan,
+        });
+        return;
+      }
 
-    if (!initialPartyState) applyItemChanges(plan.itemChanges);
-    onActionsChange(plan.actions);
-    const lead = plan.startingAttackerId;
-    if (lead && lead !== activeStartingIds.attacker) {
-      setStartingPokemonIds((current) => ({
-        ...current,
-        attacker: { id: lead, basis: attackerRosterId },
-      }));
-      onAttackerRosterSelectionChange?.(lead);
-      onStartingAttackerChange?.(lead);
+      if (!continueFromHere) applyItemChanges(plan.itemChanges);
+      const lead = plan.startingAttackerId;
+      if (!continueFromHere && lead && lead !== activeStartingIds.attacker) {
+        setStartingPokemonIds((current) => ({
+          ...current,
+          attacker: { id: lead, basis: attackerRosterId },
+        }));
+        onAttackerRosterSelectionChange?.(lead);
+        onStartingAttackerChange?.(lead);
+      }
     }
+    onActionsChange(plan.actions);
     setAutoPlanSummary({
-      headline: describeOutcome(plan),
-      notes: plan.notes,
+      ...(plan.outcome === 'no-ko'
+        ? {
+            headline: 'No line found that defeats the whole opposing party.',
+            notes: plan.notes,
+          }
+        : {}),
       decisionTrace: plan.decisionTrace,
       conditionalPlan: plan.conditionalPlan,
     });
@@ -1044,7 +1245,7 @@ export default function BattlePlanner({
 
   const getAiInput = (index: number): RunAndBunPredictionInput | undefined => {
     if (aiProfile !== 'run-and-bun') return undefined;
-    // The AI chooses its move before the player's switch resolves.
+    // Both sides choose before any move or switch in this turn resolves.
     let decisionIndex = index;
     for (let step = index - 1; step >= 0; step--) {
       const action = actions[step];
@@ -1054,7 +1255,10 @@ export default function BattlePlanner({
       ) {
         break;
       }
-      if (action.actor === 'attacker' && action.type === 'switch') {
+      if (
+        action.actor === 'attacker' &&
+        (action.type === 'move' || action.type === 'switch')
+      ) {
         decisionIndex = step;
       }
     }
@@ -1260,11 +1464,12 @@ export default function BattlePlanner({
             ))}
           </div>
         </div>
-        <div className="battle-planner-header-actions d-flex gap-2">
+        <div className="battle-planner-header-actions d-flex flex-wrap gap-2">
           <select
             className="form-select form-select-sm w-auto"
             aria-label="Auto plan safety"
             value={autoPlanSafety}
+            disabled={autoPlanRunning}
             onChange={(event) =>
               setAutoPlanSafety(event.target.value as AutoPlanSafety)
             }
@@ -1272,6 +1477,18 @@ export default function BattlePlanner({
             <option value="any">Allow risk</option>
             <option value="no-death">No deaths on any roll</option>
             <option value="crit-safe">No deaths, even on crits</option>
+          </select>
+          <select
+            className="form-select form-select-sm w-auto"
+            aria-label="Auto plan search width"
+            value={autoPlanWidth}
+            disabled={autoPlanRunning}
+            onChange={(event) => setAutoPlanWidth(Number(event.target.value))}
+            title="Wider searches consider more battle states and can take longer."
+          >
+            <option value={1}>Fast (width 1)</option>
+            <option value={3}>Balanced (width 3)</option>
+            <option value={10}>Thorough (width 10)</option>
           </select>
           <button
             type="button"
@@ -1283,7 +1500,8 @@ export default function BattlePlanner({
           <button
             type="button"
             className="btn btn-sm btn-primary text-nowrap"
-            onClick={runFullAutoPlan}
+            onClick={() => runFullAutoPlan()}
+            disabled={autoPlanRunning}
             title={
               initialPartyState
                 ? 'Plan with the carried party condition and held items.'
@@ -1291,6 +1509,31 @@ export default function BattlePlanner({
             }
           >
             Auto plan battle
+          </button>
+          <label className="d-flex align-items-center gap-2 small">
+            <span>Continue with</span>
+            <select
+              className="form-select form-select-sm"
+              value={continuationSetup}
+              disabled={autoPlanRunning}
+              onChange={(event) =>
+                setContinuationSetup(event.target.value as 'fixed' | 'adjust')
+              }
+            >
+              <option value="fixed">Current team and items</option>
+              <option value="adjust">
+                Allow party additions and item changes
+              </option>
+            </select>
+          </label>
+          <button
+            type="button"
+            className="btn btn-sm btn-outline-primary text-nowrap"
+            onClick={() => runFullAutoPlan(true)}
+            disabled={autoPlanRunning || actions.length === 0}
+            title="Keep the entered turns and plan the rest of this fight."
+          >
+            Plan from here
           </button>
           <button
             type="button"
@@ -1367,6 +1610,167 @@ export default function BattlePlanner({
           </button>
         </div>
       </div>
+
+      {autoPlanSafety === 'no-death' && (
+        <p className="small text-body-secondary mb-3">
+          Checks damage rolls for the three highest-ranked opponent moves and
+          ties, assuming moves hit. Critical hits and other random effects can
+          still cause a faint.
+        </p>
+      )}
+
+      <details className="mb-3">
+        <summary>Share plan summary</summary>
+        <p className="small text-body-secondary mt-2 mb-2">
+          Includes the current battle and plan, plus the inputs and result of
+          the last auto plan. Generate it again after changing the plan.
+        </p>
+        <label className="d-flex align-items-center gap-2 small mb-2">
+          <input
+            type="checkbox"
+            checked={includeDiagnosticDetails}
+            onChange={(event) =>
+              setIncludeDiagnosticDetails(event.target.checked)
+            }
+          />
+          Include full search trace and conditional responses (may be large)
+        </label>
+        <div className="d-flex flex-wrap gap-2 mb-2">
+          <button
+            type="button"
+            className="btn btn-sm btn-outline-secondary"
+            onClick={() => {
+              setDiagnosticText(
+                formatPlanDiagnostic({
+                  fightName: currentFightName,
+                  input: autoPlanInput,
+                  attacker: effectiveAttacker,
+                  defender,
+                  actions,
+                  results,
+                  attempt: lastAutoPlanAttempt,
+                  includeDetails: includeDiagnosticDetails,
+                }),
+              );
+              setCopyDiagnosticStatus('');
+            }}
+          >
+            Generate summary
+          </button>
+          {diagnosticText && (
+            <button
+              type="button"
+              className="btn btn-sm btn-outline-secondary"
+              onClick={async () => {
+                try {
+                  if (!navigator.clipboard)
+                    throw new Error('Clipboard unavailable');
+                  await navigator.clipboard.writeText(diagnosticText);
+                  setCopyDiagnosticStatus('Copied.');
+                } catch {
+                  setCopyDiagnosticStatus(
+                    'Could not copy. Select the summary text and copy it manually.',
+                  );
+                }
+              }}
+            >
+              Copy summary
+            </button>
+          )}
+        </div>
+        {diagnosticText && (
+          <textarea
+            className="form-control font-monospace"
+            aria-label="Plan summary"
+            readOnly
+            rows={10}
+            value={diagnosticText}
+            onFocus={(event) => event.currentTarget.select()}
+          />
+        )}
+        {copyDiagnosticStatus && (
+          <p role="status" className="small mt-2 mb-0">
+            {copyDiagnosticStatus}
+          </p>
+        )}
+      </details>
+
+      {autoPlanProgress !== undefined && (
+        <div className="battle-plan-progress">
+          <div className="battle-plan-progress-heading">
+            <div>
+              <p className="fw-semibold mb-1">
+                {autoPlanRunning
+                  ? 'Planning your battle'
+                  : 'Battle search complete'}
+              </p>
+              <p role="status" className="small text-body-secondary mb-0">
+                {autoPlanProgress.message}
+              </p>
+            </div>
+            {autoPlanRunning && (
+              <button
+                type="button"
+                className="btn btn-sm btn-outline-secondary text-nowrap"
+                onClick={() => {
+                  autoPlanWorker.current?.terminate();
+                  autoPlanWorker.current = null;
+                  setAutoPlanProgress(undefined);
+                  setLastAutoPlanAttempt((attempt) =>
+                    attempt
+                      ? {
+                          ...attempt,
+                          status: 'cancelled',
+                          error: 'Search cancelled.',
+                        }
+                      : attempt,
+                  );
+                  setAutoPlanSummary({
+                    headline: 'Auto planning cancelled.',
+                    notes: [],
+                  });
+                }}
+              >
+                Cancel auto plan
+              </button>
+            )}
+          </div>
+          {progressPercent !== undefined && (
+            <p className="small fw-semibold mb-0" aria-hidden="true">
+              {progressPercent}%
+            </p>
+          )}
+          <div
+            className="battle-plan-progress-track"
+            role="progressbar"
+            aria-label="Auto plan progress"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={progressPercent}
+          >
+            <div
+              className={`battle-plan-progress-indicator${autoPlanProgress.total === 0 && !autoPlanProgress.finished ? ' is-indeterminate' : ''}`}
+              style={
+                progressPercent === undefined
+                  ? undefined
+                  : { width: `${progressPercent}%` }
+              }
+            />
+          </div>
+          <p className="small text-body-secondary mb-0">
+            {autoPlanProgress.total > 0 && (
+              <>
+                {autoPlanProgress.completed + autoPlanProgress.skipped} of{' '}
+                {autoPlanProgress.total} possible checks settled (
+                {autoPlanProgress.completed} completed,{' '}
+                {autoPlanProgress.skipped} skipped).{' '}
+              </>
+            )}
+            {autoPlanRunning &&
+              'Checks vary in duration. Changes to the battle or plan require a new search.'}
+          </p>
+        </div>
+      )}
 
       {initialPartyState && (
         <p className="small text-body-secondary mb-0">
@@ -1467,11 +1871,18 @@ export default function BattlePlanner({
                   }
                   onClick={() => {
                     try {
+                      const roster = attackerRosterWithItems.map((entry) => ({
+                        ...entry,
+                        combatant: {
+                          ...entry.combatant,
+                          item: simulation.partyState[entry.id]?.item,
+                        },
+                      }));
                       const partyState = healingBreak
                         ? healBattlePlanParty(
                             generation,
                             field,
-                            attackerRosterWithItems,
+                            roster,
                             simulation.partyState,
                           )
                         : simulation.partyState;
@@ -1479,7 +1890,7 @@ export default function BattlePlanner({
                       onContinueFight({
                         healed: healingBreak,
                         leadId: activeStartingIds.attacker,
-                        roster: attackerRosterWithItems,
+                        roster,
                         partyState,
                         results,
                       });
@@ -1512,8 +1923,10 @@ export default function BattlePlanner({
 
       {autoPlanSummary && (
         <div className="mb-3" role="status">
-          <p className="fw-semibold mb-1">{autoPlanSummary.headline}</p>
-          {autoPlanSummary.notes.length > 0 && (
+          {autoPlanSummary.headline && (
+            <p className="fw-semibold mb-1">{autoPlanSummary.headline}</p>
+          )}
+          {autoPlanSummary.notes && autoPlanSummary.notes.length > 0 && (
             <ul className="small text-secondary mb-0 ps-3">
               {autoPlanSummary.notes.map((note) => (
                 <li key={note}>{note}</li>
@@ -1588,8 +2001,8 @@ export default function BattlePlanner({
                 const saved = attackerRoster.find(
                   (original) => original.id === entry.id,
                 )?.combatant.item;
-                const held = entry.combatant.item;
                 const state = simulation.partyState[entry.id];
+                const held = state ? state.item : entry.combatant.item;
                 return (
                   <tr key={entry.id}>
                     <th scope="row" className="fw-semibold">
@@ -1698,7 +2111,7 @@ export default function BattlePlanner({
               {turn.stepIndices
                 .filter((index) => {
                   const step = actions[index];
-                  return !(step.type === 'state');
+                  return step.type !== 'state' || Boolean(step.itemChanges);
                 })
                 .map((index) => renderStep(actions[index], index))}
             </div>
@@ -2082,6 +2495,19 @@ export default function BattlePlanner({
     const aiSwitchChoice = defenderRoster.find(
       (entry) => entry.id === aiSwitchTop?.id,
     );
+    if (action.type === 'state' && action.itemChanges) {
+      return (
+        <div key={action.id} className="small mb-2">
+          {Object.entries(action.itemChanges).map(([id, item]) => (
+            <div key={id}>
+              {attackerRosterWithItems.find((entry) => entry.id === id)
+                ?.label ?? id}
+              : {item ? `give ${item}` : 'remove held item'}
+            </div>
+          ))}
+        </div>
+      );
+    }
     if (action.type === 'end-turn' || action.type === 'state') {
       return null;
     }

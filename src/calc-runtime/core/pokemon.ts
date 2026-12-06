@@ -55,12 +55,18 @@ export function Pokemon(
     boosts?: Partial<I.StatsTable> & { spc?: number };
   } = {},
 ): Pokemon {
-  const species = extend(
+  const speciesData = extend(
     true,
     {},
     gen.species.get(toID(name)),
     options.overrides,
   ) as I.Specie;
+  const species: I.Specie = options.overrides?.types
+    ? {
+        ...speciesData,
+        types: [...options.overrides.types] as I.Specie['types'],
+      }
+    : speciesData;
   const level = gen.num === 0 ? 50 : options.level || 100;
   const nature = options.nature || ('Serious' as I.NatureName);
   const ivs = pokemonWithDefault(gen, gen.num === 0 ? {} : options.ivs, 31);

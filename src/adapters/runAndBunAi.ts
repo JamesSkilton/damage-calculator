@@ -29,6 +29,8 @@ export interface RunAndBunPredictionInput {
   playerMoves: readonly string[];
   firstTurnOut: boolean;
   aiBerryEaten?: 'yes' | 'no' | 'maybe';
+  /** Use the supplied combatant types after in-battle type changes. */
+  useCombatantTypes?: boolean;
 }
 
 import { movePriorities } from 'adapters/movePriority';
@@ -56,6 +58,7 @@ export interface RunAndBunSwitchInput {
   playerHp: number;
   playerMoves: readonly string[];
   field: BattleField;
+  useCombatantTypes?: boolean;
   candidates: readonly {
     id: string;
     combatant: BattleCombatant;
@@ -94,6 +97,10 @@ export function chooseAiSwitchIn(
         defender: player,
         field,
         moves: named(candidate.moves),
+        attackerTypes: input.useCombatantTypes
+          ? candidate.combatant.types
+          : undefined,
+        defenderTypes: input.useCombatantTypes ? player.types : undefined,
       }),
     }));
     // A current HP of 0 is the placeholder for "full HP", which the calc reads that way too.
@@ -111,6 +118,10 @@ export function chooseAiSwitchIn(
           defender: candidate.combatant,
           field,
           moves: named(input.playerMoves),
+          attackerTypes: input.useCombatantTypes ? player.types : undefined,
+          defenderTypes: input.useCombatantTypes
+            ? candidate.combatant.types
+            : undefined,
         });
         const bestTaken = taken
           .map((b) => ({ b, max: b.details?.possibleDamage.at(-1) ?? 0 }))
@@ -184,6 +195,8 @@ function buildAiContext(
       defender: player,
       field,
       moves: aiMoves.map(plainMove),
+      attackerTypes: input.useCombatantTypes ? ai.types : undefined,
+      defenderTypes: input.useCombatantTypes ? player.types : undefined,
     }).map((breakdown) => [aiMoves[breakdown.slotIndex], breakdown]),
   );
   const playerBreakdowns = buildBattleCalcBreakdowns({
@@ -192,6 +205,8 @@ function buildAiContext(
     defender: ai,
     field,
     moves: input.playerMoves.filter((name) => name.trim()).map(plainMove),
+    attackerTypes: input.useCombatantTypes ? player.types : undefined,
+    defenderTypes: input.useCombatantTypes ? ai.types : undefined,
   });
 
   const moves: AiMove[] = aiMoves.map((name) => ({
@@ -236,6 +251,7 @@ function buildAiContext(
       side: 'attacker',
     }),
     playerAbility: player.ability,
+    playerTypes: player.types,
     playerStatus: player.status,
     playerMoveCategories,
     playerMaxDamage: Math.max(
