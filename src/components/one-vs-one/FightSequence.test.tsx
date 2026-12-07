@@ -68,14 +68,80 @@ function renderFirstRunAndBunFight(
 }
 
 describe('fight sequence', () => {
+  it('keeps defender comparisons separate from the planned fight and its sequence', async () => {
+    vi.stubGlobal('Worker', TestPlannerWorker);
+    const buildFullAutoPlan = vi
+      .spyOn(autoPlan, 'buildFullAutoPlan')
+      .mockReturnValue({
+        startingAttackerId: 'current-attacker',
+        attackerItem: undefined,
+        actions: [],
+        itemChanges: {},
+        outcome: 'no-ko',
+        safetyTierAchieved: 'no-death',
+        turns: 0,
+        notes: [],
+      });
+    const { groups, unmount } = renderFirstRunAndBunFight();
+    fireEvent.click(screen.getByRole('button', { name: 'Auto plan' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Auto plan battle' }));
+    await waitFor(() => expect(buildFullAutoPlan).toHaveBeenCalledTimes(1));
+    const originalInput = buildFullAutoPlan.mock.calls[0][0];
+    const defenderPanel = screen.getByRole('article', {
+      name: /Defender panel/,
+    });
+    const roster = within(defenderPanel).getByRole('region', {
+      name: 'Defender trainer roster',
+    });
+
+    fireEvent.click(within(roster).getByRole('button', { name: 'Next fight' }));
+    fireEvent.click(within(roster).getByRole('button', { name: 'Next fight' }));
+    expect(within(roster).getByText(groups[2].trainerName)).toBeVisible();
+    fireEvent.change(within(defenderPanel).getByLabelText('Level'), {
+      target: { value: '42' },
+    });
+    expect(
+      screen.getByText(`Current fight: ${groups[0].trainerName}`),
+    ).toBeVisible();
+    expect(
+      screen.getByText(`Next fight: ${groups[1].trainerName}`),
+    ).toBeVisible();
+    expect(
+      screen.getByText(
+        new RegExp(`Matchups vs ${groups[2].presets[0].species}:`),
+      ),
+    ).toBeVisible();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Auto plan' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Auto plan battle' }));
+    await waitFor(() => expect(buildFullAutoPlan).toHaveBeenCalledTimes(2));
+    expect(buildFullAutoPlan.mock.calls[1][0].defenderRosterId).toBe(
+      originalInput.defenderRosterId,
+    );
+    expect(buildFullAutoPlan.mock.calls[1][0].defenderRoster).toEqual(
+      originalInput.defenderRoster,
+    );
+    expect(buildFullAutoPlan.mock.calls[1][0].futureDefenderRoster).toEqual(
+      originalInput.futureDefenderRoster,
+    );
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Continue without healing' }),
+    );
+    expect(
+      screen.getByText(`Current fight: ${groups[1].trainerName}`),
+    ).toBeVisible();
+    expect(within(roster).getByText(groups[1].trainerName)).toBeVisible();
+    unmount();
+  });
+
   it('continues only with the next trainer in order', () => {
     const { groups, unmount } = renderFirstRunAndBunFight();
     fireEvent.click(screen.getByRole('button', { name: '+ End of turn' }));
     expect(
-      screen.getByText(`Next fight in order: ${groups[1].trainerName}`),
+      screen.getByText(`Next fight: ${groups[1].trainerName}`),
     ).toBeInTheDocument();
     fireEvent.click(
-      screen.getByRole('button', { name: 'Continue to next fight' }),
+      screen.getByRole('button', { name: 'Continue without healing' }),
     );
     expect(
       screen.getByText(`Current fight: ${groups[1].trainerName}`),
@@ -84,21 +150,16 @@ describe('fight sequence', () => {
     expect(
       screen.queryByRole('textbox', { name: 'Attacker starting Pokémon' }),
     ).not.toBeInTheDocument();
-    expect(
-      screen.getByRole('button', { name: 'Auto plan battle' }),
-    ).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Auto plan' })).toBeEnabled();
     expect(
       screen.queryByText('Manage party and imported Pokemon'),
     ).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: '+ End of turn' }));
     expect(
-      screen.getByText(`Next fight in order: ${groups[2].trainerName}`),
+      screen.getByText(`Next fight: ${groups[2].trainerName}`),
     ).toBeInTheDocument();
-    fireEvent.click(screen.getByLabelText('Healing break before next fight'));
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Continue to next fight' }),
-    );
+    fireEvent.click(screen.getByRole('button', { name: 'Heal and continue' }));
     expect(
       screen.getByText(`Current fight: ${groups[2].trainerName}`),
     ).toBeInTheDocument();
@@ -112,10 +173,10 @@ describe('fight sequence', () => {
   it('opens the next ordered fight with no actions', () => {
     const { groups, unmount } = renderFirstRunAndBunFight();
     expect(
-      screen.getByText(`Next fight in order: ${groups[1].trainerName}`),
+      screen.getByText(`Next fight: ${groups[1].trainerName}`),
     ).toBeInTheDocument();
     const planNextFight = screen.getByRole('button', {
-      name: 'Plan next fight',
+      name: 'Continue without healing',
     });
     expect(planNextFight).toBeEnabled();
     fireEvent.click(planNextFight);
@@ -137,7 +198,7 @@ describe('fight sequence', () => {
     vi.spyOn(window, 'confirm').mockReturnValue(true);
     fireEvent.click(screen.getByRole('button', { name: '+ End of turn' }));
     fireEvent.click(
-      screen.getByRole('button', { name: 'Continue to next fight' }),
+      screen.getByRole('button', { name: 'Continue without healing' }),
     );
     expect(
       screen.getByText(`Current fight: ${groups[1].trainerName}`),
@@ -186,6 +247,7 @@ describe('fight sequence', () => {
         ],
         itemChanges: {},
         outcome: 'guaranteed-ko',
+        safetyTierAchieved: 'no-death',
         turns: 1,
         notes: [],
       });
@@ -199,16 +261,18 @@ describe('fight sequence', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '+ End of turn' }));
     fireEvent.click(
-      screen.getByRole('button', { name: 'Continue to next fight' }),
+      screen.getByRole('button', { name: 'Continue without healing' }),
     );
     expect(
       screen.getByText(`Current fight: ${groups[1].trainerName}`),
     ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Auto plan' }));
     fireEvent.click(screen.getByRole('button', { name: 'Auto plan battle' }));
 
     await waitFor(() =>
       expect(loadPartyPokemonSetIds()).toEqual(['lead', 'box']),
     );
+    fireEvent.click(screen.getByRole('button', { name: 'Auto plan' }));
     fireEvent.click(screen.getByRole('button', { name: 'Auto plan battle' }));
     await waitFor(() => expect(buildFullAutoPlan).toHaveBeenCalledTimes(2));
     expect(
@@ -216,6 +280,83 @@ describe('fight sequence', () => {
         (entry) => entry.id === 'box',
       ),
     ).toMatchObject({ source: 'party' });
+    unmount();
+  });
+
+  it('adds a box Pokémon between auto-planned fights while preserving the carried lead and condition', async () => {
+    vi.stubGlobal('Worker', TestPlannerWorker);
+    const makeSet = (id: string, species: string) => ({
+      id,
+      generation: 9 as const,
+      species,
+      level: 50,
+      nature: 'Serious',
+      evs: emptyStats(0),
+      ivs: emptyStats(31),
+      moves: ['Tackle'],
+    });
+    const buildFullAutoPlan = vi
+      .spyOn(autoPlan, 'buildFullAutoPlan')
+      .mockReturnValue({
+        startingAttackerId: 'lead',
+        attackerItem: undefined,
+        actions: [
+          {
+            id: 'condition',
+            actor: 'attacker',
+            type: 'state',
+            hp: 10,
+            status: 'brn',
+          },
+        ],
+        itemChanges: {},
+        outcome: 'guaranteed-ko',
+        safetyTierAchieved: 'no-death',
+        turns: 1,
+        notes: [],
+      });
+    const { groups, unmount } = renderFirstRunAndBunFight(() => {
+      saveImportedPokemonSets([
+        makeSet('lead', 'Eevee'),
+        makeSet('box', 'Pikachu'),
+      ]);
+      savePartyPokemonSetIds(['lead']);
+    }, 'Eevee');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Auto plan' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Auto plan battle' }));
+    await waitFor(() => expect(buildFullAutoPlan).toHaveBeenCalledTimes(1));
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Continue without healing' }),
+    );
+    expect(
+      screen.getByText(`Current fight: ${groups[1].trainerName}`),
+    ).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Add from box'), {
+      target: { value: 'box' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Add to party' }));
+    expect(loadPartyPokemonSetIds()).toEqual(['lead', 'box']);
+    const party = within(
+      screen.getByRole('region', { name: 'Battle planner' }),
+    ).getByRole('region', { name: 'Your party' });
+    expect(within(party).getByText('Pikachu')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Auto plan' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Auto plan battle' }));
+    await waitFor(() => expect(buildFullAutoPlan).toHaveBeenCalledTimes(2));
+    const input = buildFullAutoPlan.mock.calls[1][0];
+    expect(input.attackerRosterId).toBe('lead');
+    expect(input.initialPartyState?.lead).toMatchObject({
+      hp: { min: 10, max: 10 },
+      status: 'brn',
+    });
+    expect(
+      input.attackerRoster.find((entry) => entry.id === 'box'),
+    ).toMatchObject({
+      source: 'party',
+    });
     unmount();
   });
 });

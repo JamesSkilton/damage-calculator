@@ -72,6 +72,25 @@ const TYPE_BOOST_ITEMS: Record<string, string> = {
   Fairy: 'Fairy Feather',
 };
 
+export function moveTypeBoostItems(
+  generation: BattleGeneration,
+  moveNames: readonly string[],
+): string[] {
+  const data = Generations.get(generation);
+  return [
+    ...new Set(
+      moveNames.flatMap((name) => {
+        const move = data.moves.get(toID(name));
+        const item =
+          move?.category !== 'Status' && move?.type
+            ? TYPE_BOOST_ITEMS[move.type]
+            : undefined;
+        return item ? [item] : [];
+      }),
+    ),
+  ];
+}
+
 const STATUS_CURE_BERRIES: Record<string, string> = {
   slp: 'Chesto Berry',
   par: 'Cheri Berry',
