@@ -42,6 +42,9 @@ export function computeBattleCalcDetails(
     defenderCurrentHp: curHp,
     attackerMaxHp: coreResult.attacker.maxHP(),
     drain: coreResult.move.drain,
+    recoil: coreResult.move.recoil,
+    struggleRecoil: coreResult.move.struggleRecoil,
+    mindBlownRecoil: coreResult.move.mindBlownRecoil,
     drainHitDamage:
       coreResult.move.drain &&
       Array.isArray(coreResult.damage) &&

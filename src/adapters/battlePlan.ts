@@ -1791,6 +1791,58 @@ function runBattlePlan(
       applyCheekPouch(targetEntry, certain);
     }
 
+    const ability = effectiveAbility(activeEntry);
+    let minRecoil = 0;
+    let maxRecoil = 0;
+    if (details.recoil && ability !== 'Rock Head' && ability !== 'Magic Guard') {
+      const [numerator, denominator] = details.recoil;
+      const recoilForDamage = (dealt: number) => {
+        if (dealt <= 0) return 0;
+        const amount = (dealt * numerator) / denominator;
+        return Math.max(
+          1,
+          generation >= 1 && generation <= 4
+            ? Math.floor(amount)
+            : Math.round(amount),
+        );
+      };
+      minRecoil = recoilForDamage(Math.min(damage.min, hpBeforeDamage.min));
+      maxRecoil = recoilForDamage(Math.min(damage.max, hpBeforeDamage.max));
+      if (generation === 1 && nextTargetHp.min === 0) minRecoil = 0;
+      if (generation === 1) {
+        maxRecoil =
+          damage.min >= hpBeforeDamage.max
+            ? 0
+            : recoilForDamage(Math.min(damage.max, hpBeforeDamage.max - 1));
+      }
+    } else if (details.struggleRecoil) {
+      const amount = Math.max(
+        1,
+        generation === 4
+          ? Math.floor(details.attackerMaxHp / 4)
+          : Math.round(details.attackerMaxHp / 4),
+      );
+      minRecoil = damage.min > 0 ? amount : 0;
+      maxRecoil = damage.max > 0 ? amount : 0;
+    } else if (details.mindBlownRecoil && ability !== 'Magic Guard') {
+      const amount = Math.max(1, Math.round(details.attackerMaxHp / 2));
+      minRecoil =
+        action.move.name === 'Chloroblast' && damage.min === 0 ? 0 : amount;
+      maxRecoil =
+        action.move.name === 'Chloroblast' && damage.max === 0 ? 0 : amount;
+    }
+    if (maxRecoil > 0) {
+      const current = getHp(activeEntry);
+      hpById.set(
+        activeEntry.id,
+        createHpRange(current.min - maxRecoil, current.max - minRecoil),
+      );
+      updateUnconsumedHp(activeEntry, (hp) =>
+        createHpRange(hp.min - maxRecoil, hp.max - minRecoil),
+      );
+      stepEvents.push(`${activeEntry.label}: hurt by ${action.move.name} recoil`);
+    }
+
     if (
       action.move.name === 'Natural Gift' &&
       activeItem &&
@@ -1852,6 +1904,7 @@ function runBattlePlan(
 
     eatHpBerry(targetEntry);
     if (
+      maxRecoil > 0 ||
       hitBerry?.effect.kind === 'recoil' ||
       (details.drain && targetCombatant.ability === 'Liquid Ooze')
     ) {
