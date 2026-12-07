@@ -5,7 +5,12 @@ import type {Field} from '../field';
 import type {Move} from '../move';
 import type {Pokemon} from '../pokemon';
 import {Result} from '../result';
-import {computeFinalStats, getMoveEffectiveness, handleFixedDamageMoves} from './util';
+import {
+  computeFinalStats,
+  getMoveEffectiveness,
+  handleFixedDamageMoves,
+  handleSuperFang,
+} from './util';
 
 export function calculateRBYGSC(
   gen: Generation,
@@ -89,6 +94,12 @@ export function calculateRBYGSC(
   const typeEffectiveness = type1Effectiveness * type2Effectiveness;
 
   if (typeEffectiveness === 0) {
+    return result;
+  }
+
+  const superFangDamage = handleSuperFang(defender, move);
+  if (superFangDamage) {
+    result.damage = superFangDamage;
     return result;
   }
 

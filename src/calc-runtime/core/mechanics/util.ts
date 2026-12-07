@@ -820,6 +820,10 @@ export function handleFixedDamageMoves(attacker: Pokemon, move: Move) {
   return 0;
 }
 
+export function handleSuperFang(defender: Pokemon, move: Move) {
+  return move.named('Super Fang') ? Math.max(1, Math.floor(defender.curHP() / 2)) : 0;
+}
+
 // Game Freak rounds DOWN on .5
 export function pokeRound(num: number) {
   return num % 1 > 0.5 ? Math.ceil(num) : Math.floor(num);
