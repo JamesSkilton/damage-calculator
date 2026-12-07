@@ -14,7 +14,11 @@ import {
 import '@testing-library/jest-dom/vitest';
 import { buildBattlePlanResults } from 'adapters/battlePlan';
 import { buildFullAutoPlan, type FullAutoPlanInput } from 'adapters/autoPlan';
+import type {
+  AutoPlanResult as GreedyAutoPlanResult,
+} from 'adapters/autoPlanGreedy';
 import type { AutoPlanWorkerMessage } from './autoPlanWorkerMessages';
+import type { AutoPlanGreedyWorkerMessage } from './autoPlanGreedyWorkerMessages';
 import type { BattlePlanAction } from 'domain/battlePlan';
 import { createBattleFieldDraft } from '../combatant/shared/battleFieldDraft';
 import { createTeamDraft } from '../combatant/shared/combatantDraft';
@@ -24,8 +28,13 @@ import BattlePlanner from './BattlePlanner';
 
 class TestPlannerWorker {
   static latest: TestPlannerWorker;
-  onmessage: ((event: MessageEvent<AutoPlanWorkerMessage>) => void) | null =
-    null;
+  onmessage:
+    | ((
+        event: MessageEvent<
+          AutoPlanWorkerMessage | AutoPlanGreedyWorkerMessage
+        >,
+      ) => void)
+    | null = null;
   onerror: ((event: ErrorEvent) => void) | null = null;
   postMessage = vi.fn<(input: FullAutoPlanInput) => void>();
   terminate = vi.fn();
@@ -34,9 +43,13 @@ class TestPlannerWorker {
     TestPlannerWorker.latest = this;
   }
 
-  send(data: AutoPlanWorkerMessage) {
+  send(data: AutoPlanWorkerMessage | AutoPlanGreedyWorkerMessage) {
     act(() =>
-      this.onmessage?.({ data } as MessageEvent<AutoPlanWorkerMessage>),
+      this.onmessage?.({
+        data,
+      } as MessageEvent<
+        AutoPlanWorkerMessage | AutoPlanGreedyWorkerMessage
+      >),
     );
   }
 }
@@ -334,7 +347,7 @@ describe('battle planner turn summary', () => {
     );
 
     const planNextFight = screen.getByRole('button', {
-      name: 'Plan next fight',
+      name: 'Continue without healing',
     });
     expect(planNextFight).toBeEnabled();
     fireEvent.click(planNextFight);
@@ -365,9 +378,193 @@ describe('battle planner turn summary', () => {
       />,
     );
 
+    expect(screen.getByRole('button', { name: 'Auto plan' })).toBeEnabled();
+    unmount();
+  });
+
+  it('does not offer additions when the carried party already has six members', () => {
+    const roster = [
+      ...attackerRoster,
+      ...Array.from({ length: 5 }, (_, index) => ({
+        ...attackerRoster[0],
+        id: `party-${index}`,
+        source: 'party',
+      })),
+      { ...attackerRoster[0], id: 'box', source: 'box' },
+    ];
+    const { unmount } = render(
+      <BattlePlanner
+        {...base}
+        attackerRoster={roster}
+        availableMoves={[]}
+        attackerMoves={[move]}
+        defenderMoves={[]}
+        actions={[]}
+        onActionsChange={() => {}}
+        onAddPartyMember={() => undefined}
+        onBack={() => {}}
+      />,
+    );
+
+    expect(screen.getByText('Your party is full.')).toBeVisible();
     expect(
-      screen.getByRole('button', { name: 'Auto plan battle' }),
-    ).toBeEnabled();
+      screen.queryByRole('button', { name: 'Add to party' }),
+    ).not.toBeInTheDocument();
+    unmount();
+  });
+
+  it('keeps auto plan settings in a reopenable dialog without starting a search', () => {
+    vi.stubGlobal('Worker', TestPlannerWorker);
+    const { unmount } = render(
+      <BattlePlanner
+        {...base}
+        availableMoves={[]}
+        attackerMoves={[move]}
+        defenderMoves={[]}
+        actions={[]}
+        onActionsChange={() => {}}
+        onBack={() => {}}
+      />,
+    );
+
+    expect(screen.queryByLabelText('Auto plan safety')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Auto plan' }));
+    expect(screen.getByRole('dialog', { name: 'Auto plan' })).toBeVisible();
+    expect(screen.getByLabelText('Auto plan safety')).toHaveValue('no-death');
+    expect(screen.getByLabelText('Continue with')).toHaveValue('adjust');
+    expect(
+      screen.getByRole('button', { name: 'Plan from here' }),
+    ).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('Auto plan search width'), {
+      target: { value: '10' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Auto plan' }));
+    expect(screen.getByLabelText('Auto plan search width')).toHaveValue('10');
+    fireEvent.click(screen.getByRole('button', { name: 'Auto plan battle' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(TestPlannerWorker.latest.postMessage).toHaveBeenCalledOnce();
+    expect(TestPlannerWorker.latest.postMessage.mock.calls[0][0].safety).toBe(
+      'no-death',
+    );
+    unmount();
+  });
+
+  it('lets the original #110 plan replace current actions when selected', () => {
+    vi.stubGlobal('Worker', TestPlannerWorker);
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const onActionsChange = vi.fn();
+    const { unmount } = render(
+      <BattlePlanner
+        {...base}
+        availableMoves={[]}
+        attackerMoves={[move]}
+        defenderMoves={[]}
+        actions={[end]}
+        onActionsChange={onActionsChange}
+        onBack={() => {}}
+      />,
+    );
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Compare #110 planner' }),
+    );
+    expect(TestPlannerWorker.latest.postMessage).toHaveBeenCalledOnce();
+    expect(
+      TestPlannerWorker.latest.postMessage.mock.calls[0][0].attackerRosterId,
+    ).toBe('attacker');
+
+    const greedyPlan: GreedyAutoPlanResult = {
+      actions: [hit],
+      attackerItem: undefined,
+      outcome: 'guaranteed-ko',
+      turns: 1,
+      notes: [],
+      itemChanges: {},
+      startingAttackerId: 'attacker',
+    };
+    TestPlannerWorker.latest.send({ type: 'result', plan: greedyPlan });
+
+    expect(
+      screen.getByRole('heading', { name: 'Side-by-side auto-plan comparison' }),
+    ).toBeVisible();
+    expect(screen.getByText(/Guaranteed KO/)).toBeVisible();
+    expect(screen.getByText(/attacker uses Tackle/i)).toBeVisible();
+    expect(onActionsChange).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Use #110 plan' }));
+    expect(confirm).toHaveBeenCalledWith(
+      'Replace the current plan with an auto plan?',
+    );
+    expect(onActionsChange).toHaveBeenCalledWith([hit]);
+    confirm.mockRestore();
+    unmount();
+  });
+
+  it('does not send death-box Pokémon to auto plan', () => {
+    vi.stubGlobal('Worker', TestPlannerWorker);
+    const reserve = {
+      ...attacker,
+      name: 'Fainted reserve',
+      species: 'Bulbasaur',
+    };
+    const { unmount } = render(
+      <BattlePlanner
+        {...base}
+        attackerRoster={[
+          ...attackerRoster,
+          {
+            id: 'fainted',
+            label: 'Fainted reserve',
+            source: 'box',
+            combatant: reserve,
+            moves: [move],
+          },
+        ]}
+        excludedAttackerPokemonIds={['fainted']}
+        availableMoves={[]}
+        attackerMoves={[move]}
+        defenderMoves={[]}
+        actions={[]}
+        onActionsChange={() => {}}
+        onBack={() => {}}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Auto plan' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Auto plan battle' }));
+
+    expect(
+      TestPlannerWorker.latest.postMessage.mock.calls[0][0].attackerRoster.map(
+        (entry) => entry.id,
+      ),
+    ).toEqual(['attacker']);
+    unmount();
+  });
+
+  it('requires a non-death-box starting Pokémon for auto plan', () => {
+    vi.stubGlobal('Worker', TestPlannerWorker);
+    const previousWorker = TestPlannerWorker.latest;
+    const { unmount } = render(
+      <BattlePlanner
+        {...base}
+        excludedAttackerPokemonIds={['attacker']}
+        availableMoves={[]}
+        attackerMoves={[move]}
+        defenderMoves={[]}
+        actions={[]}
+        onActionsChange={() => {}}
+        onBack={() => {}}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Auto plan' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Auto plan battle' }));
+
+    expect(
+      screen.getByText(/Choose a Pokémon outside the Death box/),
+    ).toBeVisible();
+    expect(TestPlannerWorker.latest).toBe(previousWorker);
     unmount();
   });
 
@@ -390,6 +587,13 @@ describe('battle planner turn summary', () => {
       />,
     );
 
+    fireEvent.click(screen.getByRole('button', { name: 'Auto plan' }));
+    fireEvent.change(screen.getByLabelText('Auto plan safety'), {
+      target: { value: 'any' },
+    });
+    fireEvent.change(screen.getByLabelText('Continue with'), {
+      target: { value: 'fixed' },
+    });
     fireEvent.click(screen.getByRole('button', { name: 'Plan from here' }));
     const worker = TestPlannerWorker.latest;
     const input = worker.postMessage.mock.calls[0][0];
@@ -406,6 +610,7 @@ describe('battle planner turn summary', () => {
     expect(onActionsChange.mock.calls[0][0].slice(0, 2)).toEqual([hit, end]);
     expect(onAutoPlanPartyChange).not.toHaveBeenCalled();
     expect(onStartingAttackerChange).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Auto plan' }));
     fireEvent.click(screen.getByRole('button', { name: 'Plan from here' }));
     expect(
       TestPlannerWorker.latest.postMessage.mock.calls[0][0].attackerRoster[0]
@@ -427,6 +632,7 @@ describe('battle planner turn summary', () => {
         onBack={() => {}}
       />,
     );
+    fireEvent.click(screen.getByRole('button', { name: 'Auto plan' }));
     fireEvent.click(screen.getByRole('button', { name: 'Plan from here' }));
     expect(screen.getByText('Complete the current turn first.')).toBeVisible();
     unmount();
@@ -457,8 +663,9 @@ describe('battle planner turn summary', () => {
         onBack={() => {}}
       />,
     );
-    fireEvent.change(screen.getByLabelText('Continue with'), {
-      target: { value: 'adjust' },
+    fireEvent.click(screen.getByRole('button', { name: 'Auto plan' }));
+    fireEvent.change(screen.getByLabelText('Auto plan safety'), {
+      target: { value: 'any' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Plan from here' }));
     expect(TestPlannerWorker.latest.postMessage.mock.calls[0][0]).toMatchObject(
@@ -496,6 +703,7 @@ describe('battle planner turn summary', () => {
       itemChange,
       switchAction,
     ]);
+    fireEvent.click(screen.getByRole('button', { name: 'Auto plan' }));
     fireEvent.click(screen.getByRole('button', { name: 'Plan from here' }));
     expect(
       TestPlannerWorker.latest.postMessage.mock.calls[0][0].attackerRoster[0]
@@ -534,7 +742,7 @@ describe('battle planner turn summary', () => {
     );
     expect(screen.getByText('Attacker: give Leftovers')).toBeVisible();
     fireEvent.click(
-      screen.getByRole('button', { name: 'Continue to next fight' }),
+      screen.getByRole('button', { name: 'Continue without healing' }),
     );
     expect(onContinue).toHaveBeenCalledOnce();
     expect(onContinue.mock.calls[0][0].roster[0].combatant.item).toBe(
@@ -560,6 +768,7 @@ describe('battle planner turn summary', () => {
       />,
     );
 
+    fireEvent.click(screen.getByRole('button', { name: 'Auto plan' }));
     fireEvent.change(
       screen.getByRole('combobox', { name: 'Auto plan safety' }),
       {
@@ -626,6 +835,7 @@ describe('battle planner turn summary', () => {
       />,
     );
 
+    fireEvent.click(screen.getByRole('button', { name: 'Auto plan' }));
     fireEvent.change(screen.getByLabelText('Auto plan safety'), {
       target: { value: 'no-death' },
     });
@@ -650,6 +860,45 @@ describe('battle planner turn summary', () => {
       screen.getByText('No plan found at the requested safety setting.'),
     ).toBeVisible();
     expect(screen.getByText(/less safe plan was not applied/)).toBeVisible();
+    unmount();
+  });
+
+  it('explains an incomplete strict search without calling it a less safe plan', () => {
+    vi.stubGlobal('Worker', TestPlannerWorker);
+    const onActionsChange = vi.fn();
+    const { unmount } = render(
+      <BattlePlanner
+        {...base}
+        availableMoves={[]}
+        attackerMoves={[move]}
+        defenderMoves={[]}
+        actions={[]}
+        onActionsChange={onActionsChange}
+        onBack={() => {}}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Auto plan' }));
+    fireEvent.change(screen.getByLabelText('Auto plan safety'), {
+      target: { value: 'no-death' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Auto plan battle' }));
+    const worker = TestPlannerWorker.latest;
+    worker.send({
+      type: 'result',
+      plan: {
+        ...buildFullAutoPlan(worker.postMessage.mock.calls[0][0]),
+        actions: [hit],
+        outcome: 'no-ko',
+        safetyTierAchieved: undefined,
+        notes: ['Incomplete plan: 1 opponent remains undefeated.'],
+      },
+    });
+
+    expect(onActionsChange).not.toHaveBeenCalled();
+    expect(
+      screen.getByText('Incomplete plan: 1 opponent remains undefeated.'),
+    ).toBeVisible();
+    expect(screen.queryByText(/less safe plan was not applied/)).toBeNull();
     unmount();
   });
 
@@ -680,6 +929,7 @@ describe('battle planner turn summary', () => {
     }
 
     const { unmount } = render(<Harness />);
+    fireEvent.click(screen.getByRole('button', { name: 'Auto plan' }));
     fireEvent.change(screen.getByLabelText('Auto plan safety'), {
       target: { value: 'no-death' },
     });
@@ -705,9 +955,11 @@ describe('battle planner turn summary', () => {
       },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Set manual plan' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Auto plan' }));
     fireEvent.change(screen.getByLabelText('Auto plan safety'), {
       target: { value: 'any' },
     });
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     fireEvent.click(screen.getByText('Share plan summary'));
     fireEvent.click(screen.getByRole('button', { name: 'Generate summary' }));
 
@@ -769,6 +1021,7 @@ describe('battle planner turn summary', () => {
         onBack={() => {}}
       />,
     );
+    fireEvent.click(screen.getByRole('button', { name: 'Auto plan' }));
     fireEvent.change(screen.getByLabelText('Auto plan search width'), {
       target: { value: '1' },
     });
@@ -820,6 +1073,7 @@ describe('battle planner turn summary', () => {
       onBack: () => {},
     };
     const { rerender, unmount } = render(<BattlePlanner {...props} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Auto plan' }));
     fireEvent.click(screen.getByRole('button', { name: 'Auto plan battle' }));
     const worker = TestPlannerWorker.latest;
     rerender(<BattlePlanner {...props} actions={[hit]} />);
@@ -845,12 +1099,11 @@ describe('battle planner turn summary', () => {
         onBack={() => {}}
       />,
     );
+    fireEvent.click(screen.getByRole('button', { name: 'Auto plan' }));
     fireEvent.click(screen.getByRole('button', { name: 'Auto plan battle' }));
     TestPlannerWorker.latest.send({ type: 'error', message: 'Search failed' });
     expect(screen.getByText('Search failed')).toBeInTheDocument();
-    expect(
-      screen.getByRole('button', { name: 'Auto plan battle' }),
-    ).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Auto plan' })).toBeEnabled();
     unmount();
   });
 
@@ -892,11 +1145,9 @@ describe('battle planner turn summary', () => {
         onContinueFight={onContinue}
       />,
     );
-    expect(
-      screen.getByText('Next fight in order: Next trainer'),
-    ).toBeInTheDocument();
+    expect(screen.getByText('Next fight: Next trainer')).toBeInTheDocument();
     fireEvent.click(
-      screen.getByRole('button', { name: 'Continue to next fight' }),
+      screen.getByRole('button', { name: 'Continue without healing' }),
     );
     expect(onContinue).toHaveBeenCalledOnce();
     const continuation = onContinue.mock.calls[0][0];
@@ -926,9 +1177,7 @@ describe('battle planner turn summary', () => {
     expect(
       screen.queryByRole('textbox', { name: 'Attacker starting Pokémon' }),
     ).not.toBeInTheDocument();
-    expect(
-      screen.getByRole('button', { name: 'Auto plan battle' }),
-    ).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Auto plan' })).toBeEnabled();
     next.unmount();
   });
 
@@ -1032,10 +1281,7 @@ describe('battle planner turn summary', () => {
         onContinueFight={onContinue}
       />,
     );
-    fireEvent.click(screen.getByLabelText('Healing break before next fight'));
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Continue to next fight' }),
-    );
+    fireEvent.click(screen.getByRole('button', { name: 'Heal and continue' }));
     const continuation = onContinue.mock.calls[0][0];
     expect(continuation.healed).toBe(true);
     expect(continuation.partyState.attacker.status).toBeUndefined();

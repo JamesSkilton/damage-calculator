@@ -31,6 +31,7 @@ import { groupPresetsByTrainer } from '../preset-manager/presetManagerUtils';
 import { Link } from 'react-router-dom';
 import { serializePokemonSet } from '../../import/pokemonSetSerializer';
 import {
+  loadDeathBoxPokemonSetIds,
   loadImportedPokemonSets,
   loadPartyPokemonSetIds,
   mergeImportedPokemonSets,
@@ -80,6 +81,14 @@ type PlannerAttackerEdit = {
   moves: MoveDraft[];
 };
 
+type DefenderPreview = {
+  combatant: BattleCombatant;
+  moves: readonly MoveDraft[];
+  trainerName?: string;
+  importedSetId?: string;
+  presetId?: string;
+};
+
 type FightSequence = {
   progressKey: string;
   roster: readonly BattlePlanRosterEntry[];
@@ -110,6 +119,7 @@ export default function OneVsOneMode() {
     createCombatantMovesState(),
   );
   const [isPlannerOpen, setIsPlannerOpen] = useState(false);
+  const [defenderPreview, setDefenderPreview] = useState<DefenderPreview>();
   const [plannerActions, setPlannerActions] = useState<BattlePlanAction[]>([]);
   const [fightSequence, setFightSequence] = useState<FightSequence>();
   const activeSequence =
@@ -141,6 +151,7 @@ export default function OneVsOneMode() {
     loadImportedPokemonSets(),
   );
   const [partyIds, setPartyIds] = useState(loadPartyPokemonSetIds);
+  const [deathBoxIds, setDeathBoxIds] = useState(loadDeathBoxPokemonSetIds);
   const [importText, setImportText] = useState('');
   const [importErrors, setImportErrors] = useState<string[]>([]);
   const [exportText, setExportText] = useState('');
@@ -200,6 +211,14 @@ export default function OneVsOneMode() {
     }),
     [libraryBaseStats, rawDraft],
   );
+  const panelDefender = useMemo(
+    () =>
+      defenderPreview
+        ? applyLibraryBaseStats(defenderPreview.combatant, libraryBaseStats)
+        : draft.defender,
+    [defenderPreview, draft.defender, libraryBaseStats],
+  );
+  const panelDefenderMoves = defenderPreview?.moves ?? defenderMoves.slots;
   useEffect(() => {
     if (isUserLibrarySelected && selectedUserLibraryCode) {
       void openLibrary(selectedUserLibraryCode);
@@ -413,24 +432,25 @@ export default function OneVsOneMode() {
     loadMatchupSettings(),
   );
   const matchupDefender = useMemo(() => {
-    const roster = plannerRosters.defenderRoster;
-    const switchedTo = isPlannerOpen
-      ? plannerActions.reduce<string | undefined>(
-          (active, action) =>
-            action.actor === 'defender' && action.type === 'switch'
-              ? action.targetPokemonId
-              : active,
-          undefined,
-        )
-      : undefined;
-    const entry =
-      roster.find((candidate) => candidate.id === switchedTo) ?? roster[0];
+    if (defenderPreview) {
+      return {
+        label: panelDefender.name || panelDefender.species,
+        combatant: panelDefender,
+        moves: panelDefenderMoves,
+      };
+    }
+    const entry = plannerRosters.defenderRoster[0];
     return {
       label: entry.label,
       combatant: entry.combatant,
       moves: entry.moves,
     };
-  }, [isPlannerOpen, plannerActions, plannerRosters.defenderRoster]);
+  }, [
+    defenderPreview,
+    panelDefender,
+    panelDefenderMoves,
+    plannerRosters.defenderRoster,
+  ]);
 
   const boxMatchups = useMemo(() => {
     const target = {
@@ -578,11 +598,17 @@ export default function OneVsOneMode() {
       ...set,
       id: `${set.id}-${Date.now()}-${index}`,
     }));
-    setImportedSets((current) => {
-      const next = mergeImportedPokemonSets(current, imported);
-      saveImportedPokemonSets(next);
-      return next;
-    });
+    const next = mergeImportedPokemonSets(importedSets, imported);
+    for (const role of ['attacker', 'defender'] as const) {
+      const id = selectedImportedSetIds[role];
+      const previous = importedSets.find((set) => set.id === id);
+      const updated = next.find((set) => set.id === id);
+      if (previous && updated && previous !== updated) {
+        selectImportedSet(role, updated);
+      }
+    }
+    setImportedSets(next);
+    saveImportedPokemonSets(next);
     setImportText('');
   };
 
@@ -641,6 +667,44 @@ export default function OneVsOneMode() {
       ),
     });
     (role === 'attacker' ? setAttackerMoves : setDefenderMoves)(updateMoves);
+  };
+
+  const selectDefenderPreview = (
+    set: ImportedPokemonSet,
+    source: 'imported' | 'preset',
+    fromPlan = false,
+  ) => {
+    setDefenderPreview((current) => {
+      if (!current) return current;
+      const combatant = fromPlan ? rawDraft.defender : current.combatant;
+      const moves = fromPlan ? defenderMoves.slots : current.moves;
+      return {
+        combatant: applyImportedPokemonSet(combatant, set, availableSpecies),
+        moves: moves.map((slot, index) =>
+          setMoveName(
+            slot,
+            set.moves[index] || '',
+            getDefaultMoveHits(set.moves[index] || '', generation),
+          ),
+        ),
+        trainerName: set.trainerName ?? current.trainerName,
+        importedSetId: source === 'imported' ? set.id : undefined,
+        presetId: source === 'preset' ? set.id : undefined,
+      };
+    });
+  };
+
+  const navigateDefenderPreview = (direction: -1 | 1) => {
+    const index = activeTrainerGroups.findIndex(
+      (group) => group.trainerName === defenderPreview?.trainerName,
+    );
+    const preset = activeTrainerGroups[index + direction]?.presets[0];
+    if (preset) {
+      selectDefenderPreview(
+        preset,
+        isUserLibrarySelected ? 'imported' : 'preset',
+      );
+    }
   };
 
   // Restore once the library roster is available; the ref prevents repeat application.
@@ -817,6 +881,34 @@ export default function OneVsOneMode() {
     setImportedSets(updated);
   };
 
+  const sequencePartySize = activeSequence
+    ? new Set([
+        ...partyIds,
+        ...activeSequence.roster
+          .filter((entry) => entry.source === 'party')
+          .map((entry) => entry.id),
+        activeSequence.selectedLeadId,
+      ]).size
+    : partyIds.length;
+
+  const addSequencePartyMembers = (additions: readonly string[]) => {
+    const nextPartyIds = [...partyIds, ...additions];
+    savePartyPokemonSetIds(nextPartyIds);
+    setPartyIds(nextPartyIds);
+    setFightSequence((current) =>
+      current?.progressKey === progressKey
+        ? {
+            ...current,
+            roster: current.roster.map((entry) =>
+              nextPartyIds.includes(entry.id)
+                ? { ...entry, source: 'party' }
+                : entry,
+            ),
+          }
+        : current,
+    );
+  };
+
   const navigateFight = (direction: -1 | 1) => {
     const currentIndex = activeTrainerGroups.findIndex(
       (group) => group.trainerName === activeTrainerName,
@@ -838,7 +930,7 @@ export default function OneVsOneMode() {
 
   const exportSet = (role: 'attacker' | 'defender') => {
     const text = serializePokemonSet(
-      role === 'attacker' ? draft.attacker : draft.defender,
+      role === 'attacker' ? draft.attacker : panelDefender,
     );
     setExportText(text);
     void navigator.clipboard?.writeText(text);
@@ -870,6 +962,7 @@ export default function OneVsOneMode() {
           attackerRoster={
             activeSequence?.roster ?? plannerRosters.attackerRoster
           }
+          excludedAttackerPokemonIds={deathBoxIds}
           defenderRoster={plannerRosters.defenderRoster}
           futureDefenderRoster={futureDefenderRoster}
           attackerRosterId={
@@ -915,6 +1008,11 @@ export default function OneVsOneMode() {
               ],
             });
             setPlannerActions([]);
+            selectDefenderPreview(
+              next,
+              isUserLibrarySelected ? 'imported' : 'preset',
+              true,
+            );
             if (isUserLibrarySelected) selectImportedSet('defender', next);
             else selectPreset('defender', next);
           }}
@@ -928,6 +1026,11 @@ export default function OneVsOneMode() {
             setFightSequence(undefined);
             setPlannerActions([]);
             if (firstTrainerPreset) {
+              selectDefenderPreview(
+                firstTrainerPreset,
+                isUserLibrarySelected ? 'imported' : 'preset',
+                true,
+              );
               if (isUserLibrarySelected) {
                 selectImportedSet('defender', firstTrainerPreset);
               } else {
@@ -936,6 +1039,25 @@ export default function OneVsOneMode() {
             }
           }}
           onAttackerRosterSelectionChange={setPlannerAttackerPanelTargetId}
+          onAddPartyMember={
+            activeSequence
+              ? (id) => {
+                  if (sequencePartySize >= 6) return 'Your party is full.';
+                  if (
+                    partyIds.includes(id) ||
+                    !importedSets.some((set) => set.id === id) ||
+                    !activeSequence.roster.some(
+                      (entry) => entry.id === id && entry.source === 'box',
+                    ) ||
+                    id === activeSequence.selectedLeadId
+                  ) {
+                    return 'That Pokémon is not available to add.';
+                  }
+                  addSequencePartyMembers([id]);
+                  return undefined;
+                }
+              : undefined
+          }
           onAutoPlanPartyChange={(ids) => {
             if (activeSequence) {
               const addableIds = [
@@ -949,7 +1071,7 @@ export default function OneVsOneMode() {
               ];
               const additions = addableIds.slice(
                 0,
-                Math.max(0, 6 - partyIds.length),
+                Math.max(0, 6 - sequencePartySize),
               );
               if (
                 additions.length > 0 &&
@@ -959,25 +1081,14 @@ export default function OneVsOneMode() {
               ) {
                 return 'The existing party was kept.';
               }
-              const nextPartyIds = [...partyIds, ...additions];
-              savePartyPokemonSetIds(nextPartyIds);
-              setPartyIds(nextPartyIds);
-              setFightSequence((current) =>
-                current?.progressKey === progressKey
-                  ? {
-                      ...current,
-                      roster: current.roster.map((entry) =>
-                        nextPartyIds.includes(entry.id)
-                          ? { ...entry, source: 'party' }
-                          : entry,
-                      ),
-                    }
-                  : current,
-              );
+              addSequencePartyMembers(additions);
               return undefined;
             }
             if (ids.some((id) => !importedSets.some((set) => set.id === id))) {
-              return 'Save the current Pokémon to your box before adding it to the party.';
+              return {
+                warning:
+                  'The saved party was not updated because this plan uses a Pokémon not saved in your box.',
+              };
             }
             if (
               ids.join('\0') !== partyIds.join('\0') &&
@@ -991,7 +1102,10 @@ export default function OneVsOneMode() {
             setPartyIds([...ids]);
             return undefined;
           }}
-          onBack={() => setIsPlannerOpen(false)}
+          onBack={() => {
+            setDefenderPreview(undefined);
+            setIsPlannerOpen(false);
+          }}
         />
       ) : (
         <>
@@ -1005,7 +1119,16 @@ export default function OneVsOneMode() {
             <button
               type="button"
               className="btn btn-primary btn-sm"
-              onClick={() => setIsPlannerOpen(true)}
+              onClick={() => {
+                setDefenderPreview({
+                  combatant: rawDraft.defender,
+                  moves: defenderMoves.slots,
+                  trainerName: activeTrainerName,
+                  importedSetId: selectedImportedSetIds.defender,
+                  presetId: selectedPresetIds.defender,
+                });
+                setIsPlannerOpen(true);
+              }}
             >
               Plan battle
             </button>
@@ -1079,7 +1202,10 @@ export default function OneVsOneMode() {
             importedSets={importedSets}
             onDeleteSet={deleteImportedSet}
             onSelectSet={selectPartyAttacker}
-            onPartyChange={() => setPartyIds(loadPartyPokemonSetIds())}
+            onPartyChange={() => {
+              setPartyIds(loadPartyPokemonSetIds());
+              setDeathBoxIds(loadDeathBoxPokemonSetIds());
+            }}
             selectedPartyIds={partyIds}
             matchups={boxMatchups}
             matchupTargetLabel={matchupDefender.label}
@@ -1178,9 +1304,31 @@ export default function OneVsOneMode() {
         </fieldset>
         <CombatantPanel
           title="Defender panel"
-          description="Edit the defending combatant before calculating damage."
-          combatant={draft.defender}
+          description={
+            defenderPreview
+              ? 'Changes here affect matchup comparisons, not the battle plan.'
+              : 'Edit the defending combatant before calculating damage.'
+          }
+          combatant={panelDefender}
           onChange={(defender) => {
+            if (defenderPreview) {
+              const matchingGroup = activeTrainerGroups.find((group) =>
+                group.presets.some(
+                  (preset) => preset.species === defender.species,
+                ),
+              );
+              setDefenderPreview((current) =>
+                current
+                  ? {
+                      ...current,
+                      combatant: defender,
+                      trainerName:
+                        matchingGroup?.trainerName ?? current.trainerName,
+                    }
+                  : current,
+              );
+              return;
+            }
             setDraft((current) => ({
               ...current,
               defender,
@@ -1195,33 +1343,74 @@ export default function OneVsOneMode() {
             }
           }}
           generation={generation}
-          moves={defenderMoves.slots}
+          moves={panelDefenderMoves}
           availableMoves={availableMoves}
           availableSpecies={availableSpecies}
           importedSets={selectableSets}
-          onImportedSet={(set) => selectImportedSet('defender', set)}
-          onImportedSetCleared={() => clearSelectedImportedSet('defender')}
-          selectedImportedSetId={selectedImportedSetIds.defender}
-          onUpdateImportedSet={() => updateImportedSet('defender')}
-          presets={presets}
-          onPreset={(preset) => selectPreset('defender', preset)}
-          onPresetCleared={() => clearSelectedPreset('defender')}
-          selectedPresetId={selectedPresetIds.defender}
-          onMovesChange={(moves) =>
-            setDefenderMoves((current) => ({
-              ...current,
-              slots: moves,
-            }))
+          onImportedSet={(set) =>
+            defenderPreview
+              ? selectDefenderPreview(set, 'imported')
+              : selectImportedSet('defender', set)
           }
+          onImportedSetCleared={() => {
+            if (defenderPreview) {
+              setDefenderPreview((current) =>
+                current ? { ...current, importedSetId: undefined } : current,
+              );
+            } else clearSelectedImportedSet('defender');
+          }}
+          selectedImportedSetId={
+            defenderPreview
+              ? defenderPreview.importedSetId
+              : selectedImportedSetIds.defender
+          }
+          onUpdateImportedSet={
+            defenderPreview ? undefined : () => updateImportedSet('defender')
+          }
+          presets={presets}
+          onPreset={(preset) =>
+            defenderPreview
+              ? selectDefenderPreview(preset, 'preset')
+              : selectPreset('defender', preset)
+          }
+          onPresetCleared={() => {
+            if (defenderPreview) {
+              setDefenderPreview((current) =>
+                current ? { ...current, presetId: undefined } : current,
+              );
+            } else clearSelectedPreset('defender');
+          }}
+          selectedPresetId={
+            defenderPreview
+              ? defenderPreview.presetId
+              : selectedPresetIds.defender
+          }
+          onMovesChange={(moves) => {
+            if (defenderPreview) {
+              setDefenderPreview((current) =>
+                current ? { ...current, moves: [...moves] } : current,
+              );
+            } else {
+              setDefenderMoves((current) => ({ ...current, slots: moves }));
+            }
+          }}
           presetRoster={
             <DefenderPresetRoster
               groups={activeTrainerGroups}
               availableSpecies={availableSpecies}
-              activeTrainerName={activeTrainerName}
+              activeTrainerName={
+                defenderPreview
+                  ? defenderPreview.trainerName
+                  : activeTrainerName
+              }
               selectedPresetId={
                 isUserLibrarySelected
-                  ? selectedImportedSetIds.defender
-                  : selectedPresetIds.defender
+                  ? defenderPreview
+                    ? defenderPreview.importedSetId
+                    : selectedImportedSetIds.defender
+                  : defenderPreview
+                    ? defenderPreview.presetId
+                    : selectedPresetIds.defender
               }
               onSelect={(presetId) => {
                 if (isUserLibrarySelected) {
@@ -1229,17 +1418,27 @@ export default function OneVsOneMode() {
                     (entry) => entry.id === presetId,
                   );
                   if (preset) {
-                    selectImportedSet('defender', preset);
+                    if (defenderPreview)
+                      selectDefenderPreview(preset, 'imported');
+                    else selectImportedSet('defender', preset);
                   }
                 } else {
                   const preset = presets.find((entry) => entry.id === presetId);
                   if (preset) {
-                    selectPreset('defender', preset);
+                    if (defenderPreview)
+                      selectDefenderPreview(preset, 'preset');
+                    else selectPreset('defender', preset);
                   }
                 }
               }}
-              onPreviousFight={() => navigateFight(-1)}
-              onNextFight={() => navigateFight(1)}
+              onPreviousFight={() =>
+                defenderPreview
+                  ? navigateDefenderPreview(-1)
+                  : navigateFight(-1)
+              }
+              onNextFight={() =>
+                defenderPreview ? navigateDefenderPreview(1) : navigateFight(1)
+              }
             />
           }
         />
@@ -1255,7 +1454,13 @@ export default function OneVsOneMode() {
             onExport={exportSet}
             exportDisabledRoles={[
               ...(selectedPresetIds.attacker ? (['attacker'] as const) : []),
-              ...(selectedPresetIds.defender ? (['defender'] as const) : []),
+              ...((
+                defenderPreview
+                  ? defenderPreview.presetId
+                  : selectedPresetIds.defender
+              )
+                ? (['defender'] as const)
+                : []),
             ]}
           />
           {presetRepository && (

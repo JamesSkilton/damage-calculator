@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import type { DragEvent } from 'react';
 import Modal from 'react-bootstrap/Modal';
 import type { SpeciesOption } from '../combatant/species/speciesOptions';
 import { buildSpeciesCatalog } from '../combatant/species/speciesCatalog';
@@ -6,7 +7,9 @@ import TypeBadges from '../combatant/shared/TypeBadges';
 import PokemonSprite from '../shared/PokemonSprite';
 import type { ImportedPokemonSet } from '../../import/pokemonSet';
 import {
+  loadDeathBoxPokemonSetIds,
   loadPartyPokemonSetIds,
+  saveDeathBoxPokemonSetIds,
   savePartyPokemonSetIds,
 } from '../../import/pokemonSetStorage';
 import './Party.scss';
@@ -89,8 +92,12 @@ export default function Party({
   const [partyIds, setPartyIds] = useState<string[]>(() =>
     loadPartyPokemonSetIds(),
   );
+  const [deathBoxIds, setDeathBoxIds] = useState<string[]>(() =>
+    loadDeathBoxPokemonSetIds(),
+  );
   const [draggedSetId, setDraggedSetId] = useState<string>();
   const [draggedFromParty, setDraggedFromParty] = useState(false);
+  const [dragTargetId, setDragTargetId] = useState<string>();
   const [matchupSettingsOpen, setMatchupSettingsOpen] = useState(false);
   useEffect(() => {
     if (selectedPartyIds) setPartyIds([...selectedPartyIds]);
@@ -102,16 +109,38 @@ export default function Party({
   );
 
   useEffect(() => {
-    const validIds = partyIds.filter((id) => importedSets.some((set) => set.id === id));
+    const validIds = partyIds.filter((id) =>
+      importedSets.some((set) => set.id === id),
+    );
     if (validIds.length !== partyIds.length) {
       setPartyIds(validIds);
       savePartyPokemonSetIds(validIds);
     }
   }, [importedSets, partyIds]);
 
+  useEffect(() => {
+    const validIds = deathBoxIds.filter((id) =>
+      importedSets.some((set) => set.id === id),
+    );
+    if (validIds.length !== deathBoxIds.length) {
+      setDeathBoxIds(validIds);
+      saveDeathBoxPokemonSetIds(validIds);
+    }
+  }, [deathBoxIds, importedSets]);
+
+  useEffect(() => {
+    const next = partyIds.filter((id) => !deathBoxIds.includes(id));
+    if (next.length !== partyIds.length) {
+      setPartyIds(next);
+      savePartyPokemonSetIds(next);
+    }
+  }, [deathBoxIds, partyIds]);
+
   const partySets = partyIds
     .map((id) => importedSets.find((set) => set.id === id))
     .filter((set): set is ImportedPokemonSet => Boolean(set));
+  const boxSets = importedSets.filter((set) => !deathBoxIds.includes(set.id));
+  const deathBoxSets = importedSets.filter((set) => deathBoxIds.includes(set.id));
 
   const toggleParty = (id: string) => {
     const next = partyIds.includes(id)
@@ -124,15 +153,34 @@ export default function Party({
     onPartyChange?.();
   };
 
+  const toggleDeathBox = (id: string) => {
+    const next = deathBoxIds.includes(id)
+      ? deathBoxIds.filter((deathBoxId) => deathBoxId !== id)
+      : [...deathBoxIds, id];
+    setDeathBoxIds(next);
+    saveDeathBoxPokemonSetIds(next);
+    if (!deathBoxIds.includes(id) && partyIds.includes(id)) {
+      const nextParty = partyIds.filter((partyId) => partyId !== id);
+      setPartyIds(nextParty);
+      savePartyPokemonSetIds(nextParty);
+    }
+    onPartyChange?.();
+  };
+
   const deleteSet = (id: string) => {
     const next = partyIds.filter((partyId) => partyId !== id);
     setPartyIds(next);
     savePartyPokemonSetIds(next);
+    const nextDeathBox = deathBoxIds.filter((deathBoxId) => deathBoxId !== id);
+    setDeathBoxIds(nextDeathBox);
+    saveDeathBoxPokemonSetIds(nextDeathBox);
     onPartyChange?.();
     onDeleteSet(id);
   };
 
-  const startDrag = (id: string, fromParty: boolean) => {
+  const startDrag = (event: DragEvent, id: string, fromParty: boolean) => {
+    event.dataTransfer.effectAllowed = 'move';
+    event.dataTransfer.setData('text/plain', id);
     setDraggedSetId(id);
     setDraggedFromParty(fromParty);
   };
@@ -140,6 +188,20 @@ export default function Party({
   const finishDrag = () => {
     setDraggedSetId(undefined);
     setDraggedFromParty(false);
+    setDragTargetId(undefined);
+  };
+
+  const movePartyMember = (id: string, targetIndex: number) => {
+    const fromIndex = partyIds.indexOf(id);
+    if (fromIndex === -1) return;
+    const toIndex = Math.max(0, Math.min(targetIndex, partyIds.length - 1));
+    if (fromIndex === toIndex) return;
+    const next = [...partyIds];
+    next.splice(fromIndex, 1);
+    next.splice(toIndex, 0, id);
+    setPartyIds(next);
+    savePartyPokemonSetIds(next);
+    onPartyChange?.();
   };
 
   const addDraggedSetToParty = () => {
@@ -167,16 +229,44 @@ export default function Party({
           <h3 id="party-roster-title">Your party</h3>
           <span>{partySets.length === PARTY_LIMIT ? 'Party full' : `${PARTY_LIMIT - partySets.length} slots open`}</span>
         </div>
-        <div className={`party-slots${draggedSetId && !draggedFromParty ? ' is-dragging-in' : ''}`}>
+        <p className="party-reorder-hint">Drag to reorder, or use the arrows.</p>
+        <div
+          className={`party-slots${draggedSetId ? (draggedFromParty ? ' is-reordering' : ' is-dragging-in') : ''}`}
+        >
           {Array.from({ length: PARTY_LIMIT }, (_, index) => {
             const set = partySets[index];
             return set ? (
               <div
                 key={set.id}
-                className="party-slot filled"
+                className={`party-slot filled${dragTargetId === set.id ? ' is-drop-target' : ''}`}
                 draggable
-                onDragStart={() => startDrag(set.id, true)}
+                onDragStart={(event) => startDrag(event, set.id, true)}
                 onDragEnd={finishDrag}
+                onDragOver={(event) => {
+                  if (
+                    draggedSetId &&
+                    draggedFromParty &&
+                    draggedSetId !== set.id
+                  ) {
+                    event.preventDefault();
+                    setDragTargetId(set.id);
+                  }
+                }}
+                onDragLeave={(event) => {
+                  if (
+                    event.relatedTarget instanceof Node &&
+                    event.currentTarget.contains(event.relatedTarget)
+                  ) return;
+                  setDragTargetId((target) =>
+                    target === set.id ? undefined : target,
+                  );
+                }}
+                onDrop={(event) => {
+                  if (!draggedSetId || !draggedFromParty) return;
+                  event.preventDefault();
+                  movePartyMember(draggedSetId, index);
+                  finishDrag();
+                }}
               >
                 <button type="button" className="party-slot-select" onClick={() => onSelectSet(set)} aria-label={`Load ${displayName(set)} into attacker`}>
                   <PokemonSprite name={set.species} alt="" />
@@ -185,7 +275,24 @@ export default function Party({
                 <button type="button" className="party-slot-remove" onClick={() => toggleParty(set.id)} aria-label={`Remove ${displayName(set)} from party`} title={`Remove ${displayName(set)} from party`}>
                   x
                 </button>
-
+                <div className="party-slot-order">
+                  <button
+                    type="button"
+                    onClick={() => movePartyMember(set.id, index - 1)}
+                    disabled={index === 0}
+                    aria-label={`Move ${displayName(set)} earlier in party`}
+                  >
+                    ←
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => movePartyMember(set.id, index + 1)}
+                    disabled={index === partySets.length - 1}
+                    aria-label={`Move ${displayName(set)} later in party`}
+                  >
+                    →
+                  </button>
+                </div>
               </div>
             ) : (
               <div
@@ -195,7 +302,11 @@ export default function Party({
                 onDragOver={(event) => event.preventDefault()}
                 onDrop={(event) => {
                   event.preventDefault();
-                  addDraggedSetToParty();
+                  if (draggedFromParty && draggedSetId) {
+                    movePartyMember(draggedSetId, partyIds.length - 1);
+                  } else {
+                    addDraggedSetToParty();
+                  }
                   finishDrag();
                 }}
               >
@@ -210,7 +321,7 @@ export default function Party({
         <div className="party-section-heading">
           <h3 id="party-box-title">Pokemon box</h3>
           <div className="d-flex align-items-center gap-2">
-            <span>{importedSets.length} imported</span>
+            <span>{boxSets.length} available</span>
             {matchups && matchupSettings && onMatchupSettingsChange && (
               <button
                 type="button"
@@ -273,8 +384,12 @@ export default function Party({
             </Modal.Body>
           </Modal>
         )}
-        {importedSets.length === 0 ? (
-          <p className="party-empty">Import Pokemon sets from the One vs One calculator to see them here.</p>
+        {boxSets.length === 0 ? (
+          <p className="party-empty">
+            {importedSets.length === 0
+              ? 'Import Pokemon sets from the One vs One calculator to see them here.'
+              : 'No Pokemon are available here. Restore one from the Death box to use it again.'}
+          </p>
         ) : (
           <div
             className="party-grid"
@@ -287,7 +402,7 @@ export default function Party({
               finishDrag();
             }}
           >
-            {importedSets.map((set) => {
+            {boxSets.map((set) => {
               const isSelected = partyIds.includes(set.id);
               const types = typesBySpecies.get(set.species) ?? [];
               const matchup = matchups?.get(set.id);
@@ -322,15 +437,26 @@ export default function Party({
                       onSelectSet(set);
                     }
                   }}
-                  onDragStart={() => startDrag(set.id, isSelected)}
+                  onDragStart={(event) => startDrag(event, set.id, isSelected)}
                   onDragEnd={finishDrag}
                 >
                   <div className="party-card-content">
-                    {!isSelected && (
-                      <button type="button" className="party-card-party-toggle" onClick={() => toggleParty(set.id)} disabled={partyIds.length >= PARTY_LIMIT} aria-label={`Add ${displayName(set)} to party`} title={`Add ${displayName(set)} to party`}>
-                        +
+                    <div className="party-card-actions">
+                      {!isSelected && (
+                        <button type="button" className="party-card-party-toggle" onClick={() => toggleParty(set.id)} disabled={partyIds.length >= PARTY_LIMIT} aria-label={`Add ${displayName(set)} to party`} title={`Add ${displayName(set)} to party`}>
+                          +
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="party-card-death-box"
+                        onClick={() => toggleDeathBox(set.id)}
+                        aria-label={`Move ${displayName(set)} to death box`}
+                        title={`Move ${displayName(set)} to death box`}
+                      >
+                        Fainted
                       </button>
-                    )}
+                    </div>
                     <button type="button" className="party-card-select" onClick={() => onSelectSet(set)}>
                       <PokemonSprite name={set.species} alt="" />
                     </button>
@@ -363,6 +489,65 @@ export default function Party({
                 </article>
               );
             })}
+          </div>
+        )}
+      </section>
+      <section className="party-box party-death-box" aria-labelledby="party-death-box-title">
+        <div className="party-section-heading">
+          <h3 id="party-death-box-title">Death box</h3>
+          <span>{deathBoxSets.length} fainted</span>
+        </div>
+        {deathBoxSets.length === 0 ? (
+          <p className="party-empty">Move fainted Pokemon here to exclude them from auto plan.</p>
+        ) : (
+          <div className="party-grid">
+            {deathBoxSets.map((set) => (
+              <article key={set.id} className="party-card party-card-dead">
+                <div className="party-card-content">
+                  <button
+                    type="button"
+                    className="party-card-select"
+                    onClick={() => onSelectSet(set)}
+                    aria-label={`Load ${displayName(set)} into attacker`}
+                  >
+                    <PokemonSprite name={set.species} alt="" />
+                  </button>
+                  <button
+                    type="button"
+                    className="party-card-delete"
+                    onClick={() => deleteSet(set.id)}
+                    aria-label={`Delete ${displayName(set)}`}
+                    title={`Delete ${displayName(set)}`}
+                  >
+                    x
+                  </button>
+                  <div className="d-flex flex-column align-items-center">
+                    <strong>{displayName(set)}</strong>
+                    <span className="small text-body-secondary">
+                      {set.item || 'No item'}
+                    </span>
+                    <div className="party-card-meta">
+                      <span>
+                        {set.nickname ? set.species : `Lv. ${set.level}`}
+                      </span>
+                      <span className="party-card-types">
+                        <TypeBadges
+                          types={typesBySpecies.get(set.species) ?? []}
+                        />
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      className="party-card-restore"
+                      onClick={() => toggleDeathBox(set.id)}
+                      aria-label={`Restore ${displayName(set)} from death box`}
+                    >
+                      Restore to Pokemon box
+                    </button>
+                  </div>
+                </div>
+              </article>
+            ))}
           </div>
         )}
       </section>

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
+import Modal from 'react-bootstrap/Modal';
 import type {
   BattleCombatant,
   BattleField,
@@ -36,7 +37,12 @@ import {
   type AutoPlanSafety,
   type FullAutoPlanInput,
 } from 'adapters/autoPlan';
+import type {
+  AutoPlanResult as GreedyAutoPlanResult,
+  FullAutoPlanInput as GreedyFullAutoPlanInput,
+} from 'adapters/autoPlanGreedy';
 import type { AutoPlanWorkerMessage } from './autoPlanWorkerMessages';
+import type { AutoPlanGreedyWorkerMessage } from './autoPlanGreedyWorkerMessages';
 import { formatPlanDiagnostic, type AutoPlanAttempt } from './planDiagnostic';
 import type {
   BattleStatId,
@@ -105,6 +111,7 @@ type BattlePlannerProps = {
   attackerMoves: readonly MoveDraft[];
   defenderMoves: readonly MoveDraft[];
   attackerRoster: readonly BattlePlanRosterEntry[];
+  excludedAttackerPokemonIds?: readonly string[];
   defenderRoster: readonly BattlePlanRosterEntry[];
   futureDefenderRoster?: readonly BattlePlanRosterEntry[];
   attackerRosterId: string;
@@ -112,7 +119,10 @@ type BattlePlannerProps = {
   actions: BattlePlanAction[];
   onActionsChange: Dispatch<SetStateAction<BattlePlanAction[]>>;
   onAttackerRosterSelectionChange?: (pokemonId: string) => void;
-  onAutoPlanPartyChange?: (pokemonIds: readonly string[]) => string | undefined;
+  onAutoPlanPartyChange?: (
+    pokemonIds: readonly string[],
+  ) => string | { warning: string } | undefined;
+  onAddPartyMember?: (pokemonId: string) => string | undefined;
   initialPartyState?: BattlePlanPartyState;
   lockAttackerLead?: boolean;
   originalAttackerLeadId?: string;
@@ -324,6 +334,7 @@ export default function BattlePlanner({
   attackerMoves,
   defenderMoves,
   attackerRoster,
+  excludedAttackerPokemonIds = [],
   defenderRoster,
   futureDefenderRoster,
   attackerRosterId,
@@ -332,6 +343,7 @@ export default function BattlePlanner({
   onActionsChange,
   onAttackerRosterSelectionChange,
   onAutoPlanPartyChange,
+  onAddPartyMember,
   initialPartyState,
   lockAttackerLead = false,
   originalAttackerLeadId,
@@ -358,10 +370,20 @@ export default function BattlePlanner({
     useState(false);
   const [diagnosticText, setDiagnosticText] = useState('');
   const [copyDiagnosticStatus, setCopyDiagnosticStatus] = useState('');
-  const [autoPlanSafety, setAutoPlanSafety] = useState<AutoPlanSafety>('any');
+  const [autoPlanSafety, setAutoPlanSafety] =
+    useState<AutoPlanSafety>('no-death');
   const [autoPlanWidth, setAutoPlanWidth] = useState(3);
+  const [showAutoPlanSettings, setShowAutoPlanSettings] = useState(false);
   const [autoPlanProgress, setAutoPlanProgress] = useState<
     AutoPlanProgress & { finished: boolean }
+  >();
+  const [greedyComparison, setGreedyComparison] = useState<{
+    planKey: string;
+    plan: GreedyAutoPlanResult;
+  }>();
+  const [greedyComparisonStatus, setGreedyComparisonStatus] = useState<
+    | { planKey: string; state: 'running' }
+    | { planKey: string; state: 'failed'; message: string }
   >();
   const autoPlanRunning =
     autoPlanProgress !== undefined && !autoPlanProgress.finished;
@@ -378,13 +400,21 @@ export default function BattlePlanner({
         )
       : undefined;
   const autoPlanWorker = useRef<Worker | null>(null);
+  const greedyAutoPlanWorker = useRef<Worker | null>(null);
   const latestPlanKey = useRef('');
-  useEffect(() => () => autoPlanWorker.current?.terminate(), []);
-  const [healingBreak, setHealingBreak] = useState(false);
+  useEffect(
+    () => () => {
+      autoPlanWorker.current?.terminate();
+      greedyAutoPlanWorker.current?.terminate();
+    },
+    [],
+  );
   const [continuationError, setContinuationError] = useState<string>();
+  const [partyAdditionId, setPartyAdditionId] = useState('');
+  const [partyAdditionError, setPartyAdditionError] = useState<string>();
   const [continuationSetup, setContinuationSetup] = useState<
     'fixed' | 'adjust'
-  >('fixed');
+  >('adjust');
   const [attackerItemOverrides, setAttackerItemOverrides] = useState<
     Record<string, string>
   >({});
@@ -474,7 +504,9 @@ export default function BattlePlanner({
   const autoPlanInput: FullAutoPlanInput = {
     generation,
     field,
-    attackerRoster: attackerRosterWithItems,
+    attackerRoster: attackerRosterWithItems.filter(
+      (entry) => !excludedAttackerPokemonIds.includes(entry.id),
+    ),
     defenderRoster,
     futureDefenderRoster,
     attackerRosterId: activeStartingIds.attacker,
@@ -487,6 +519,9 @@ export default function BattlePlanner({
     beamWidth: autoPlanWidth,
   };
   const planKey = JSON.stringify([autoPlanInput, actions]);
+  const greedyComparisonRunning =
+    greedyComparisonStatus?.planKey === planKey &&
+    greedyComparisonStatus.state === 'running';
   useEffect(() => {
     latestPlanKey.current = planKey;
   }, [planKey]);
@@ -772,6 +807,19 @@ export default function BattlePlanner({
   // Plans the whole battle: best lead, held items, switches and the AI's predicted replacements.
   const runFullAutoPlan = (continueFromHere = false) => {
     if (!continueFromHere && !confirmReplace()) return;
+    setShowAutoPlanSettings(false);
+    if (
+      !autoPlanInput.attackerRoster.some(
+        (entry) => entry.id === activeStartingIds.attacker,
+      )
+    ) {
+      setAutoPlanSummary({
+        headline:
+          'Choose a Pokémon outside the Death box before auto planning.',
+        notes: [],
+      });
+      return;
+    }
     if (continueFromHere) {
       const lastEndTurn = actions
         .map((action) => action.type)
@@ -907,16 +955,112 @@ export default function BattlePlanner({
     }
   };
 
-  const applyAutoPlan = (plan: AutoPlanResult, continueFromHere = false) => {
+  const runGreedyComparison = () => {
+    greedyAutoPlanWorker.current?.terminate();
+    greedyAutoPlanWorker.current = null;
+    setGreedyComparison(undefined);
+    setGreedyComparisonStatus({ planKey, state: 'running' });
     if (
+      !autoPlanInput.attackerRoster.some(
+        (entry) => entry.id === autoPlanInput.attackerRosterId,
+      )
+    ) {
+      setGreedyComparisonStatus({
+        planKey,
+        state: 'failed',
+        message: 'Choose a Pokémon outside the Death box before comparing.',
+      });
+      return;
+    }
+
+    const greedyInput: GreedyFullAutoPlanInput = {
+      generation: autoPlanInput.generation,
+      field: autoPlanInput.field,
+      attackerRoster: autoPlanInput.attackerRoster,
+      defenderRoster: autoPlanInput.defenderRoster,
+      attackerRosterId: autoPlanInput.attackerRosterId,
+      defenderRosterId: autoPlanInput.defenderRosterId,
+      useRunAndBunAi: autoPlanInput.useRunAndBunAi,
+      safety: autoPlanInput.safety,
+      availableItems: autoPlanInput.availableItems,
+    };
+
+    try {
+      const worker = new Worker(
+        new URL('./autoPlanGreedyWorker.ts', import.meta.url),
+        { type: 'module' },
+      );
+      greedyAutoPlanWorker.current = worker;
+      const fail = (message: string) => {
+        if (greedyAutoPlanWorker.current !== worker) return;
+        worker.terminate();
+        greedyAutoPlanWorker.current = null;
+        setGreedyComparisonStatus({
+          planKey,
+          state: 'failed',
+          message,
+        });
+      };
+      worker.onmessage = (
+        event: MessageEvent<AutoPlanGreedyWorkerMessage>,
+      ) => {
+        if (greedyAutoPlanWorker.current !== worker) return;
+        worker.terminate();
+        greedyAutoPlanWorker.current = null;
+        if (latestPlanKey.current !== planKey) {
+          setGreedyComparisonStatus({
+            planKey,
+            state: 'failed',
+            message:
+              'The battle or plan changed during comparison. Run it again.',
+          });
+          return;
+        }
+        if (event.data.type === 'error') {
+          setGreedyComparisonStatus({
+            planKey,
+            state: 'failed',
+            message: event.data.message,
+          });
+        } else {
+          setGreedyComparison({ planKey, plan: event.data.plan });
+          setGreedyComparisonStatus(undefined);
+        }
+      };
+      worker.onerror = (event) =>
+        fail(event.message || 'The original planner could not start.');
+      worker.onmessageerror = () =>
+        fail('The original planner returned an unreadable response.');
+      worker.postMessage(greedyInput);
+    } catch (error) {
+      greedyAutoPlanWorker.current?.terminate();
+      greedyAutoPlanWorker.current = null;
+      setGreedyComparisonStatus({
+        planKey,
+        state: 'failed',
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
+  };
+
+  const applyAutoPlan = (
+    plan: AutoPlanResult,
+    continueFromHere = false,
+    isGreedyPlan = false,
+  ) => {
+    if (
+      !isGreedyPlan &&
       autoPlanSafety !== 'any' &&
-      plan.safetyTierAchieved !== autoPlanSafety
+      (plan.outcome === 'no-ko' || plan.safetyTierAchieved !== autoPlanSafety)
     ) {
       setAutoPlanSummary({
         headline: 'No plan found at the requested safety setting.',
-        notes: [
-          'A less safe plan was not applied. Try a wider search or choose a less strict safety setting.',
-        ],
+        notes:
+          plan.outcome === 'no-ko'
+            ? plan.notes
+            : [
+                'A less safe plan was not applied. Try a wider search or choose a less strict safety setting.',
+              ],
         decisionTrace: plan.decisionTrace,
       });
       return;
@@ -930,6 +1074,7 @@ export default function BattlePlanner({
       return;
     }
 
+    let partyWarning: string | undefined;
     if (!continueFromHere || continuationSetup === 'adjust') {
       const partyIds = [
         ...new Set([
@@ -959,19 +1104,20 @@ export default function BattlePlanner({
             (entry) => entry.id === id && entry.source === 'box',
           ),
       );
-      const partyError =
+      const partyUpdate =
         !continueFromHere || additions
           ? onAutoPlanPartyChange?.(desiredPartyIds)
           : undefined;
-      if (partyError) {
+      if (typeof partyUpdate === 'string') {
         setAutoPlanSummary({
           headline: 'Party not updated.',
-          notes: [partyError],
+          notes: [partyUpdate],
           decisionTrace: plan.decisionTrace,
           conditionalPlan: plan.conditionalPlan,
         });
         return;
       }
+      partyWarning = partyUpdate?.warning;
 
       if (!continueFromHere) applyItemChanges(plan.itemChanges);
       const lead = plan.startingAttackerId;
@@ -990,6 +1136,14 @@ export default function BattlePlanner({
         ? {
             headline: 'No line found that defeats the whole opposing party.',
             notes: plan.notes,
+          }
+        : {}),
+      ...(partyWarning
+        ? {
+            notes: [
+              ...(plan.outcome === 'no-ko' ? plan.notes : []),
+              partyWarning,
+            ],
           }
         : {}),
       decisionTrace: plan.decisionTrace,
@@ -1379,6 +1533,53 @@ export default function BattlePlanner({
         );
       });
 
+  const continuationDisabled =
+    actions.length > 0 &&
+    (startingLeadFainted || results.some((result) => Boolean(result.error)));
+
+  const partyMemberIds = new Set(
+    attackerRosterWithItems
+      .filter(
+        (entry) =>
+          entry.source === 'party' || entry.id === activeStartingIds.attacker,
+      )
+      .map((entry) => entry.id),
+  );
+  const addablePartyMembers = attackerRosterWithItems.filter(
+    (entry) =>
+      entry.source === 'box' &&
+      !partyMemberIds.has(entry.id) &&
+      !excludedAttackerPokemonIds.includes(entry.id),
+  );
+
+  const continueFight = (heal: boolean) => {
+    if (!onContinueFight) return;
+    try {
+      const roster = attackerRosterWithItems.map((entry) => ({
+        ...entry,
+        combatant: {
+          ...entry.combatant,
+          item: simulation.partyState[entry.id]?.item,
+        },
+      }));
+      const partyState = heal
+        ? healBattlePlanParty(generation, field, roster, simulation.partyState)
+        : simulation.partyState;
+      setContinuationError(undefined);
+      onContinueFight({
+        healed: heal,
+        leadId: activeStartingIds.attacker,
+        roster,
+        partyState,
+        results,
+      });
+    } catch (error) {
+      setContinuationError(
+        error instanceof Error ? error.message : String(error),
+      );
+    }
+  };
+
   return (
     <section
       className="battle-planner d-grid gap-3 p-3 border rounded-3 bg-body"
@@ -1465,31 +1666,6 @@ export default function BattlePlanner({
           </div>
         </div>
         <div className="battle-planner-header-actions d-flex flex-wrap gap-2">
-          <select
-            className="form-select form-select-sm w-auto"
-            aria-label="Auto plan safety"
-            value={autoPlanSafety}
-            disabled={autoPlanRunning}
-            onChange={(event) =>
-              setAutoPlanSafety(event.target.value as AutoPlanSafety)
-            }
-          >
-            <option value="any">Allow risk</option>
-            <option value="no-death">No deaths on any roll</option>
-            <option value="crit-safe">No deaths, even on crits</option>
-          </select>
-          <select
-            className="form-select form-select-sm w-auto"
-            aria-label="Auto plan search width"
-            value={autoPlanWidth}
-            disabled={autoPlanRunning}
-            onChange={(event) => setAutoPlanWidth(Number(event.target.value))}
-            title="Wider searches consider more battle states and can take longer."
-          >
-            <option value={1}>Fast (width 1)</option>
-            <option value={3}>Balanced (width 3)</option>
-            <option value={10}>Thorough (width 10)</option>
-          </select>
           <button
             type="button"
             className="btn btn-sm btn-outline-secondary text-nowrap"
@@ -1500,40 +1676,18 @@ export default function BattlePlanner({
           <button
             type="button"
             className="btn btn-sm btn-primary text-nowrap"
-            onClick={() => runFullAutoPlan()}
-            disabled={autoPlanRunning}
-            title={
-              initialPartyState
-                ? 'Plan with the carried party condition and held items.'
-                : 'Replace the plan with a line for the whole battle, including switches'
-            }
+            onClick={() => setShowAutoPlanSettings(true)}
+            disabled={autoPlanRunning || greedyComparisonRunning}
           >
-            Auto plan battle
+            Auto plan
           </button>
-          <label className="d-flex align-items-center gap-2 small">
-            <span>Continue with</span>
-            <select
-              className="form-select form-select-sm"
-              value={continuationSetup}
-              disabled={autoPlanRunning}
-              onChange={(event) =>
-                setContinuationSetup(event.target.value as 'fixed' | 'adjust')
-              }
-            >
-              <option value="fixed">Current team and items</option>
-              <option value="adjust">
-                Allow party additions and item changes
-              </option>
-            </select>
-          </label>
           <button
             type="button"
             className="btn btn-sm btn-outline-primary text-nowrap"
-            onClick={() => runFullAutoPlan(true)}
-            disabled={autoPlanRunning || actions.length === 0}
-            title="Keep the entered turns and plan the rest of this fight."
+            onClick={runGreedyComparison}
+            disabled={autoPlanRunning || greedyComparisonRunning}
           >
-            Plan from here
+            Compare #110 planner
           </button>
           <button
             type="button"
@@ -1611,12 +1765,126 @@ export default function BattlePlanner({
         </div>
       </div>
 
-      {autoPlanSafety === 'no-death' && (
-        <p className="small text-body-secondary mb-3">
-          Checks damage rolls for the three highest-ranked opponent moves and
-          ties, assuming moves hit. Critical hits and other random effects can
-          still cause a faint.
-        </p>
+      {showAutoPlanSettings && (
+        <Modal
+          show
+          onHide={() => setShowAutoPlanSettings(false)}
+          aria-labelledby="auto-plan-settings-title"
+          fullscreen="sm-down"
+          scrollable
+          animation={false}
+        >
+          <Modal.Header closeButton>
+            <Modal.Title id="auto-plan-settings-title">Auto plan</Modal.Title>
+          </Modal.Header>
+          <Modal.Body>
+            <p className="text-body-secondary">
+              Choose how the planner searches, then start a new plan or continue
+              from your entered turns.
+            </p>
+            <div className="mb-3">
+              <label
+                className="form-label fw-semibold"
+                htmlFor="auto-plan-safety"
+              >
+                Safety
+              </label>
+              <select
+                id="auto-plan-safety"
+                className="form-select"
+                aria-label="Auto plan safety"
+                value={autoPlanSafety}
+                onChange={(event) =>
+                  setAutoPlanSafety(event.target.value as AutoPlanSafety)
+                }
+              >
+                <option value="any">Allow risk</option>
+                <option value="no-death">No deaths on any roll</option>
+                <option value="crit-safe">No deaths, even on crits</option>
+              </select>
+              {autoPlanSafety === 'no-death' && (
+                <p className="form-text mb-0">
+                  Checks damage rolls for the three highest-ranked opponent
+                  moves and ties, assuming moves hit. Critical hits and other
+                  random effects can still cause a faint.
+                </p>
+              )}
+            </div>
+            <div className="mb-3">
+              <label
+                className="form-label fw-semibold"
+                htmlFor="auto-plan-width"
+              >
+                Search width
+              </label>
+              <select
+                id="auto-plan-width"
+                className="form-select"
+                aria-label="Auto plan search width"
+                value={autoPlanWidth}
+                onChange={(event) =>
+                  setAutoPlanWidth(Number(event.target.value))
+                }
+              >
+                <option value={1}>Fast (width 1)</option>
+                <option value={3}>Balanced (width 3)</option>
+                <option value={10}>Thorough (width 10)</option>
+              </select>
+              <p className="form-text mb-0">
+                Wider searches consider more battle states and can take longer.
+              </p>
+            </div>
+            <div>
+              <label
+                className="form-label fw-semibold"
+                htmlFor="auto-plan-continuation"
+              >
+                Continue with
+              </label>
+              <select
+                id="auto-plan-continuation"
+                className="form-select"
+                value={continuationSetup}
+                onChange={(event) =>
+                  setContinuationSetup(event.target.value as 'fixed' | 'adjust')
+                }
+              >
+                <option value="fixed">Current team and items</option>
+                <option value="adjust">
+                  Allow party additions and item changes
+                </option>
+              </select>
+              <p className="form-text mb-0">
+                Applies only when planning from your entered turns.
+              </p>
+            </div>
+            {initialPartyState && (
+              <p className="form-text mt-3 mb-0">
+                The planner uses the carried party condition and held items.
+              </p>
+            )}
+          </Modal.Body>
+          <Modal.Footer>
+            <button
+              type="button"
+              className="btn btn-outline-primary"
+              onClick={() => runFullAutoPlan(true)}
+              disabled={
+                autoPlanRunning || greedyComparisonRunning || actions.length === 0
+              }
+            >
+              Plan from here
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => runFullAutoPlan()}
+              disabled={autoPlanRunning || greedyComparisonRunning}
+            >
+              Auto plan battle
+            </button>
+          </Modal.Footer>
+        </Modal>
       )}
 
       <details className="mb-3">
@@ -1794,9 +2062,7 @@ export default function BattlePlanner({
           aria-label="Continue to another fight"
           className="border-bottom pb-3"
         >
-          <h3 className="h6">
-            {nextFightName ? 'Continue to another fight' : 'Fight sequence'}
-          </h3>
+          <h3 className="h6">Fight sequence</h3>
           {currentFightName && (
             <p className="small mb-2">Current fight: {currentFightName}</p>
           )}
@@ -1844,72 +2110,28 @@ export default function BattlePlanner({
           )}
           {onContinueFight && nextFightName && (
             <>
-              <div className="d-flex flex-wrap align-items-end gap-2">
-                <p className="small mb-0">
-                  Next fight in order: {nextFightName}
-                </p>
-                <label className="form-check">
-                  <input
-                    className="form-check-input"
-                    type="checkbox"
-                    checked={healingBreak}
-                    onChange={(event) => setHealingBreak(event.target.checked)}
-                  />
-                  <span className="form-check-label">
-                    Healing break before next fight
-                  </span>
-                </label>
+              <p className="small mb-2">Next fight: {nextFightName}</p>
+              <div className="d-flex flex-wrap gap-2">
                 <button
                   type="button"
-                  className={`btn btn-sm ${
-                    actions.length === 0 ? 'btn-primary' : 'btn-outline-primary'
-                  }`}
-                  disabled={
-                    actions.length > 0 &&
-                    (startingLeadFainted ||
-                      results.some((result) => Boolean(result.error)))
-                  }
-                  onClick={() => {
-                    try {
-                      const roster = attackerRosterWithItems.map((entry) => ({
-                        ...entry,
-                        combatant: {
-                          ...entry.combatant,
-                          item: simulation.partyState[entry.id]?.item,
-                        },
-                      }));
-                      const partyState = healingBreak
-                        ? healBattlePlanParty(
-                            generation,
-                            field,
-                            roster,
-                            simulation.partyState,
-                          )
-                        : simulation.partyState;
-                      setContinuationError(undefined);
-                      onContinueFight({
-                        healed: healingBreak,
-                        leadId: activeStartingIds.attacker,
-                        roster,
-                        partyState,
-                        results,
-                      });
-                    } catch (error) {
-                      setContinuationError(
-                        error instanceof Error ? error.message : String(error),
-                      );
-                    }
-                  }}
+                  className="btn btn-sm btn-primary"
+                  disabled={continuationDisabled}
+                  onClick={() => continueFight(false)}
                 >
-                  {actions.length === 0
-                    ? 'Plan next fight'
-                    : 'Continue to next fight'}
+                  Continue without healing
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-outline-primary"
+                  disabled={continuationDisabled}
+                  onClick={() => continueFight(true)}
+                >
+                  Heal and continue
                 </button>
               </div>
               <p className="small text-body-secondary mt-2 mb-0">
-                Without a break, HP, status and consumed items carry over. A
-                healing break restores living Pokémon and held items, but does
-                not revive fainted Pokémon.
+                Healing restores HP and held items and clears status; fainted
+                Pokémon stay fainted.
               </p>
               {continuationError && (
                 <p role="alert" className="text-danger mb-0">
@@ -1975,6 +2197,129 @@ export default function BattlePlanner({
               </details>
             )}
         </div>
+      )}
+
+      {(greedyComparisonStatus?.planKey === planKey ||
+        greedyComparison?.planKey === planKey) && (
+        <section
+          className="mb-3"
+          aria-labelledby="auto-plan-comparison-title"
+        >
+          <h3 id="auto-plan-comparison-title" className="h6">
+            Side-by-side auto-plan comparison
+          </h3>
+          <p className="small text-body-secondary">
+            The original #110 greedy planner uses this fight's roster and
+            settings. It predates carried-party condition and future-opponent
+            search, so those newer features are not included. Review its output
+            below, then choose whether to replace your current plan with it.
+          </p>
+          {greedyComparisonStatus?.planKey === planKey &&
+            greedyComparisonStatus.state === 'running' && (
+              <p className="small" role="status">
+                Running the original #110 planner…
+              </p>
+            )}
+          {greedyComparisonStatus?.planKey === planKey &&
+            greedyComparisonStatus.state === 'failed' && (
+              <p className="small text-danger" role="alert">
+                Original planner failed: {greedyComparisonStatus.message}
+              </p>
+            )}
+          {greedyComparison?.planKey === planKey && (
+            <div className="row g-3">
+              <div className="col-md-6">
+                <h4 className="h6">Current plan</h4>
+                {actions.length === 0 ? (
+                  <p className="small text-body-secondary">
+                    No actions in the current plan.
+                  </p>
+                ) : (
+                  <ol className="small ps-3">
+                    {actions.map((action) => (
+                      <li key={action.id}>
+                        {describeConditionalAction(action)}
+                      </li>
+                    ))}
+                  </ol>
+                )}
+              </div>
+              <div className="col-md-6">
+                <h4 className="h6">Original #110 greedy planner</h4>
+                <p className="small mb-1">
+                  <strong>Outcome:</strong>{' '}
+                  {greedyComparison.plan.outcome === 'guaranteed-ko'
+                    ? 'Guaranteed KO'
+                    : greedyComparison.plan.outcome === 'risky-ko'
+                      ? 'Risky KO'
+                      : 'No KO found'}
+                  {' · '}
+                  {greedyComparison.plan.turns} turns
+                  {greedyComparison.plan.startingAttackerId && (
+                    <>
+                      {' · '}Lead:{' '}
+                      {attackerRosterWithItems.find(
+                        (entry) =>
+                          entry.id ===
+                          greedyComparison.plan.startingAttackerId,
+                      )?.label ?? greedyComparison.plan.startingAttackerId}
+                    </>
+                  )}
+                </p>
+                <p className="small mb-1">
+                  <strong>Item changes:</strong>{' '}
+                  {Object.entries(greedyComparison.plan.itemChanges).length ===
+                  0
+                    ? 'None'
+                    : Object.entries(greedyComparison.plan.itemChanges)
+                        .map(([id, item]) => {
+                          const label =
+                            attackerRosterWithItems.find(
+                              (entry) => entry.id === id,
+                            )?.label ?? id;
+                          return `${label}: ${item ?? 'No item'}`;
+                        })
+                        .join('; ')}
+                </p>
+                {greedyComparison.plan.actions.length > 0 ? (
+                  <ol className="small ps-3">
+                    {greedyComparison.plan.actions.map((action) => (
+                      <li key={action.id}>
+                        {describeConditionalAction(action)}
+                      </li>
+                    ))}
+                  </ol>
+                ) : (
+                  <p className="small text-body-secondary">
+                    The original planner found no actions.
+                  </p>
+                )}
+                {greedyComparison.plan.notes.length > 0 && (
+                  <ul className="small text-body-secondary ps-3 mb-0">
+                    {greedyComparison.plan.notes.map((note) => (
+                      <li key={note}>{note}</li>
+                    ))}
+                  </ul>
+                )}
+                <button
+                  type="button"
+                  className="btn btn-sm btn-outline-primary mt-2"
+                  onClick={() => {
+                    if (confirmReplace()) {
+                      applyAutoPlan(greedyComparison.plan, false, true);
+                    }
+                  }}
+                  disabled={
+                    autoPlanRunning ||
+                    greedyComparison.plan.actions.length === 0
+                  }
+                >
+                  Use #110 plan
+                </button>
+              </div>
+            </div>
+          )}
+        </section>
       )}
 
       <section className="battle-plan-party mb-4" aria-label="Your party">
@@ -2050,6 +2395,61 @@ export default function BattlePlanner({
               })}
           </tbody>
         </table>
+        {onAddPartyMember && (
+          <div className="mt-3">
+            {partyMemberIds.size >= 6 ? (
+              <p className="small text-body-secondary mb-0">
+                Your party is full.
+              </p>
+            ) : addablePartyMembers.length === 0 ? (
+              <p className="small text-body-secondary mb-0">
+                No Pokémon available to add from your box.
+              </p>
+            ) : (
+              <div className="d-flex flex-wrap align-items-end gap-2">
+                <label className="small">
+                  Add from box
+                  <select
+                    className="form-select form-select-sm"
+                    value={partyAdditionId}
+                    onChange={(event) => {
+                      setPartyAdditionId(event.target.value);
+                      setPartyAdditionError(undefined);
+                    }}
+                  >
+                    <option value="">Select Pokémon</option>
+                    {addablePartyMembers.map((entry) => (
+                      <option key={entry.id} value={entry.id}>
+                        {entry.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-outline-primary"
+                  disabled={
+                    !addablePartyMembers.some(
+                      (entry) => entry.id === partyAdditionId,
+                    )
+                  }
+                  onClick={() => {
+                    const error = onAddPartyMember(partyAdditionId);
+                    setPartyAdditionError(error);
+                    if (!error) setPartyAdditionId('');
+                  }}
+                >
+                  Add to party
+                </button>
+              </div>
+            )}
+            {partyAdditionError && (
+              <p role="alert" className="small text-danger mt-2 mb-0">
+                {partyAdditionError}
+              </p>
+            )}
+          </div>
+        )}
       </section>
 
       <ol className="battle-plan-list list-unstyled m-0 p-0 d-grid gap-3">

@@ -115,6 +115,8 @@ export interface AutoPlanResult {
   bossOpponentId?: string;
   /** Strongest safety tier actually satisfied by the returned line. */
   safetyTierAchieved?: AutoPlanSafety;
+  /** Opponents not yet defeated by a whole-battle plan. */
+  remainingOpponentIds?: readonly string[];
   /** Specific opposing moves/rolls that can cause a faint in a risk-tier plan. */
   riskSources?: readonly string[];
   /** Estimated chance that at least one party member faints from rolls and critical hits. */
