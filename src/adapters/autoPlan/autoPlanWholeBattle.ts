@@ -28,6 +28,12 @@ function comparePlanSearchResults(
   const incompleteOrder =
     Number(a.outcome === 'no-ko') - Number(b.outcome === 'no-ko');
   if (incompleteOrder !== 0) return incompleteOrder;
+  if (a.outcome === 'no-ko' && b.outcome === 'no-ko') {
+    const remainingOrder =
+      (a.remainingOpponentIds?.length ?? Number.MAX_SAFE_INTEGER) -
+      (b.remainingOpponentIds?.length ?? Number.MAX_SAFE_INTEGER);
+    if (remainingOrder !== 0) return remainingOrder;
+  }
   const aCost = fullPlanSearchCosts.get(a);
   const bCost = fullPlanSearchCosts.get(b);
   if (aCost && bCost) {
@@ -77,16 +83,21 @@ export function buildFullAutoPlan(
   const report = (message: string) =>
     onProgress?.({ message, completed, skipped, total });
   report('Preparing search');
-  const nodeBudgetPerWidth = Math.max(
+  const minimumNodeBudget = Math.max(
     1,
     Math.floor(MAX_FULL_PLAN_SEARCH_NODES / beamWidths.length),
   );
   let last: AutoPlanResult | undefined;
+  let bestIncomplete: AutoPlanResult | undefined;
   const attemptedTrace: AutoPlanDecisionTraceEntry[] = [];
   for (const [tierIndex, tier] of tiers.entries()) {
     let bestForTier: AutoPlanResult | undefined;
     for (const width of beamWidths) {
       const planInput = { ...input, safety: tier, beamWidth: width };
+      const nodeBudget = Math.max(
+        minimumNodeBudget,
+        Math.floor((MAX_FULL_PLAN_SEARCH_NODES * width) / requestedWidth),
+      );
       const reportStage = (stage: string) =>
         report(`${safetyTierLabel(tier)}, search width ${width}: ${stage}`);
       const completedBeforeWidth = completed;
@@ -101,14 +112,15 @@ export function buildFullAutoPlan(
           input.allowContinuationSetupChanges)
           ? optimizeFullBattleLoadout(
               planInput,
-              nodeBudgetPerWidth,
+              nodeBudget,
               buildFullAutoPlanAtSafety,
               reportStage,
               completeCheck,
+              minimumNodeBudget,
             )
           : buildFullAutoPlanAtSafety(
               planInput,
-              nodeBudgetPerWidth,
+              nodeBudget,
               new Map(),
               new Map(),
               reportStage,
@@ -128,7 +140,16 @@ export function buildFullAutoPlan(
         bestForTier = plan;
       }
     }
-    const plan = bestForTier ?? last!;
+    let plan = bestForTier ?? last!;
+    if (
+      plan.outcome === 'no-ko' &&
+      (!bestIncomplete || comparePlanSearchResults(plan, bestIncomplete) < 0)
+    ) {
+      bestIncomplete = plan;
+    }
+    if (plan.outcome === 'no-ko' && tier === tiers.at(-1)) {
+      plan = bestIncomplete!;
+    }
     if (plan.outcome !== 'no-ko' || tier === tiers.at(-1)) {
       const riskSources = plan.riskSources?.length
         ? plan.riskSources
@@ -155,14 +176,12 @@ export function buildFullAutoPlan(
             ? [`Search widened through beam widths ${beamWidths.join(', ')}.`]
             : []),
           ...(plan.outcome === 'no-ko'
-            ? [
-                `Search did not establish a complete ${safetyTierLabel(tier)} plan.`,
-              ]
+            ? ['No complete plan was found within the search limits.']
             : [`Safety tier achieved: ${safetyTierLabel(tier)}.`]),
           ...(unknownInfo.length
             ? [`Zero-risk was skipped because ${unknownInfo.join(' and ')}.`]
             : []),
-          ...(tier === requested
+          ...(tier === requested || plan.outcome === 'no-ko'
             ? []
             : [
                 `No plan was found at the requested ${requested} tier within the search limits; returned the best line at ${tier}.`,

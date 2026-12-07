@@ -3,6 +3,8 @@ import { familyOf } from '../nuzlocke/dupesClause';
 
 export const IMPORTED_POKEMON_SETS_KEY = 'pokemans.imported-pokemon-sets.v1';
 export const PARTY_POKEMON_SET_IDS_KEY = 'pokemans.party-pokemon-set-ids.v1';
+export const DEATH_BOX_POKEMON_SET_IDS_KEY =
+  'pokemans.death-box-pokemon-set-ids.v1';
 export const BOX_CHANGED_EVENT = 'pokemans.box-changed';
 export const ACTIVE_RUN_KEY = 'pokemans.active-nuzlocke-run.v1';
 
@@ -90,6 +92,43 @@ export function savePartyPokemonSetIds(
   notifyBoxChanged();
 }
 
+export function loadDeathBoxPokemonSetIds(storage?: Storage): string[] {
+  if (!storage && typeof sessionStorage === 'undefined') return [];
+  const target = storage ?? sessionStorage;
+  try {
+    const stored =
+      target.getItem(DEATH_BOX_POKEMON_SET_IDS_KEY) ??
+      (!storage &&
+      typeof localStorage !== 'undefined' &&
+      !localStorage.getItem(ACTIVE_RUN_KEY)
+        ? localStorage.getItem(DEATH_BOX_POKEMON_SET_IDS_KEY)
+        : null);
+    const value = JSON.parse(stored || '[]');
+    return Array.isArray(value)
+      ? value.filter((id): id is string => typeof id === 'string')
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveDeathBoxPokemonSetIds(
+  ids: readonly string[],
+  storage?: Storage,
+): void {
+  if (!storage && typeof sessionStorage === 'undefined') return;
+  const value = JSON.stringify(ids);
+  if (
+    !storage &&
+    typeof localStorage !== 'undefined' &&
+    !localStorage.getItem(ACTIVE_RUN_KEY)
+  ) {
+    localStorage.setItem(DEATH_BOX_POKEMON_SET_IDS_KEY, value);
+  }
+  (storage ?? sessionStorage).setItem(DEATH_BOX_POKEMON_SET_IDS_KEY, value);
+  notifyBoxChanged();
+}
+
 export function removeImportedPokemonSet(
   id: string,
   storage?: Storage,
@@ -98,6 +137,10 @@ export function removeImportedPokemonSet(
   saveImportedPokemonSets(sets, storage);
   savePartyPokemonSetIds(
     loadPartyPokemonSetIds(storage).filter((partyId) => partyId !== id),
+    storage,
+  );
+  saveDeathBoxPokemonSetIds(
+    loadDeathBoxPokemonSetIds(storage).filter((deathBoxId) => deathBoxId !== id),
     storage,
   );
   return sets;

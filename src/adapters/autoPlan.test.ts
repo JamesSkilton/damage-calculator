@@ -5,7 +5,9 @@ import {
   type AutoPlanInput,
   type AutoPlanOutcome,
   type AutoPlanProgress,
+  type AutoPlanConditionalPlan,
 } from './autoPlan';
+import { camperGavi } from './fixtures/camperGavi';
 import { planSegment } from './autoPlan/autoPlanTactical';
 import { buildFullAutoPlanAtSafety } from './autoPlan/autoPlanBattleSearch';
 import {
@@ -366,7 +368,7 @@ describe('Auto Plan baseline regressions', () => {
     expect(plan.riskSources?.join(' ')).toContain('Tackle is unsafe');
   });
 
-  it('identifies a whole-battle fallback when a non-critical roll can faint the lead', () => {
+  it('does not report a safety-tier fallback when no whole-battle plan wins', () => {
     const input = createInput(['Thunderbolt'], ['Tackle']);
     const attacker = { ...input.attacker, currentHp: 1 };
     const plan = buildFullAutoPlan({
@@ -377,9 +379,10 @@ describe('Auto Plan baseline regressions', () => {
       availableItems: [],
     });
 
+    expect(plan.outcome).toBe('no-ko');
     expect(plan.safetyTierAchieved).toBeUndefined();
     expect(plan.notes.join(' ')).toContain(
-      'No plan was found at the requested no-death tier within the search limits',
+      'No complete plan was found within the search limits',
     );
   });
 
@@ -643,7 +646,8 @@ describe('Auto Plan baseline regressions', () => {
             "Current held items already suit the plan.",
             "No line was found that makes progress against the next opponent within the search limits.",
             "No safe answer was found for Defender in the matchup matrix.",
-            "Search did not establish a complete Risk plan.",
+            "Incomplete plan: 1 opponent remains undefeated.",
+            "No complete plan was found within the search limits.",
           ],
           "outcome": "no-ko",
           "turns": 2,
@@ -1730,6 +1734,199 @@ describe('buildFullAutoPlan', () => {
     expect(withLookahead.itemChanges).toEqual({ a: 'Black Glasses' });
   });
 
+  describe('whole-battle item search', () => {
+    const itemBattle = (
+      leadMove: string,
+      defenderHp: number,
+      leadItem?: string,
+      stock = 1,
+    ) => {
+      const base = createInput([leadMove], ['Tackle'], {
+        level: 100,
+        currentHp: defenderHp,
+        item: undefined,
+      });
+      const lead = {
+        ...base.attacker,
+        level: 100,
+        currentHp: 40,
+        item: leadItem,
+      };
+      const finisher = {
+        ...base.attacker,
+        level: 100,
+        currentHp: 55,
+        item: undefined,
+        moves: ['Extreme Speed'],
+      };
+      return {
+        generation: base.generation,
+        field: base.field,
+        attackerRoster: [
+          { ...base.attackerRoster[0], source: 'party', combatant: lead },
+          {
+            ...base.attackerRoster[0],
+            id: 'b',
+            source: 'party',
+            combatant: finisher,
+            moves: [move('Extreme Speed')],
+          },
+        ],
+        defenderRoster: base.defenderRoster,
+        attackerRosterId: 'a',
+        defenderRosterId: 'd',
+        lockStartingAttacker: true,
+        useRunAndBunAi: false,
+        safety: 'no-death' as const,
+        beamWidth: 3,
+        availableItems: [{ name: 'Silk Scarf', quantity: stock }],
+      };
+    };
+
+    const expectVictory = (
+      input: ReturnType<typeof itemBattle>,
+      plan: ReturnType<typeof buildFullAutoPlan>,
+    ) => {
+      const attackerRoster = input.attackerRoster.map((entry) => ({
+        ...entry,
+        combatant: {
+          ...entry.combatant,
+          item: Object.hasOwn(plan.itemChanges, entry.id)
+            ? plan.itemChanges[entry.id]
+            : entry.combatant.item,
+        },
+      }));
+      const results = buildBattlePlanResults({
+        ...input,
+        attacker: attackerRoster[0].combatant,
+        defender: input.defenderRoster[0].combatant,
+        attackerRoster,
+        actions: plan.actions,
+      });
+      expect(results.at(-1)?.defenderHp.max).toBe(0);
+      expect(
+        results.every((step) => !step.error && step.attackerHp.min > 0),
+      ).toBe(true);
+    };
+
+    it('equips a Pokémon missing from the initial unsuccessful line', () => {
+      const input = itemBattle('Karate Chop', 85);
+      const withoutItems = buildFullAutoPlanAtSafety(
+        input,
+        150,
+        new Map(),
+        new Map(),
+      );
+      expect(withoutItems.outcome).toBe('no-ko');
+      expect(
+        withoutItems.actions.some(
+          (action) =>
+            action.type === 'switch' && action.targetPokemonId === 'b',
+        ),
+      ).toBe(false);
+
+      const plan = buildFullAutoPlan(input);
+      expect(plan.safetyTierAchieved).toBe('no-death');
+      expect(plan.itemChanges).toEqual({ b: 'Silk Scarf' });
+      expect(plan.actions).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ type: 'switch', targetPokemonId: 'b' }),
+        ]),
+      );
+      expectVictory(input, plan);
+    });
+
+    it('tries a matching damage item on a reserve even with many competing loadouts', () => {
+      const base = itemBattle('Karate Chop', 85);
+      const input = {
+        ...base,
+        attackerRoster: [
+          base.attackerRoster[0],
+          ...Array.from({ length: 10 }, (_, index) => ({
+            ...base.attackerRoster[0],
+            id: `reserve-${index}`,
+            label: `Reserve ${index}`,
+            source: 'box',
+            combatant: {
+              ...base.attackerRoster[0].combatant,
+              currentHp: 1,
+              item: 'Pecha Berry',
+            },
+          })),
+          {
+            ...base.attackerRoster[1],
+            label: 'Finisher',
+            combatant: {
+              ...base.attackerRoster[1].combatant,
+              item: 'Pecha Berry',
+            },
+          },
+        ],
+        availableItems: [
+          { name: 'Never-Melt Ice', quantity: 1 },
+          { name: 'Cheri Berry', quantity: 10 },
+          { name: 'Chesto Berry', quantity: 10 },
+          { name: 'Oran Berry', quantity: 10 },
+          { name: 'Silk Scarf', quantity: 1 },
+        ],
+      };
+      const plan = buildFullAutoPlan(input);
+
+      expect(plan.safetyTierAchieved).toBe('no-death');
+      expect(plan.itemChanges.b).toBe('Silk Scarf');
+      expectVictory(input, plan);
+    });
+
+    it('keeps individual item trials available for a combined loadout', () => {
+      const input = itemBattle('Tackle', 108, undefined, 2);
+      for (const id of ['a', 'b']) {
+        const oneItem = buildFullAutoPlanAtSafety(
+          input,
+          150,
+          new Map([[id, 'Silk Scarf']]),
+          new Map(),
+        );
+        expect(oneItem.outcome).toBe('no-ko');
+      }
+      const plan = buildFullAutoPlan(input);
+      expect(plan.safetyTierAchieved).toBe('no-death');
+      expect(plan.itemChanges).toEqual({
+        a: 'Silk Scarf',
+        b: 'Silk Scarf',
+      });
+      expectVictory(input, plan);
+    });
+
+    it('tries shared item combinations even with a large roster', () => {
+      const base = itemBattle('Tackle', 108, undefined, 2);
+      const input = {
+        ...base,
+        attackerRoster: [
+          ...base.attackerRoster,
+          ...Array.from({ length: 10 }, (_, index) => ({
+            ...base.attackerRoster[0],
+            id: `reserve-${index}`,
+            source: 'box',
+            combatant: { ...base.attackerRoster[0].combatant, currentHp: 1 },
+          })),
+        ],
+      };
+      const plan = buildFullAutoPlan(input);
+
+      expect(plan.safetyTierAchieved).toBe('no-death');
+      expect(plan.itemChanges).toEqual({ a: 'Silk Scarf', b: 'Silk Scarf' });
+      expectVictory(input, plan);
+    });
+
+    it('transfers an existing item when the bag has no spare', () => {
+      const input = itemBattle('Karate Chop', 85, 'Silk Scarf', 0);
+      const plan = buildFullAutoPlan(input);
+      expect(plan.safetyTierAchieved).toBe('no-death');
+      expect(plan.itemChanges).toEqual({ a: undefined, b: 'Silk Scarf' });
+      expectVictory(input, plan);
+    });
+  });
+
   it('includes opponent responses to the switch-in in the conditional policy', () => {
     const input = createInput(['Growl'], ['Tackle', 'Growl'], {
       currentHp: 1,
@@ -1764,6 +1961,158 @@ describe('buildFullAutoPlan', () => {
     expect(plan.conditionalPlan).toMatchObject({
       attackerMove: 'Switch to Partner',
       responses: [{ opponentMove: 'Tackle' }, { opponentMove: 'Growl' }],
+    });
+  });
+
+  describe('conditional whole-battle continuations', () => {
+    const conditionalBattle = (hp: number, switchFirst: boolean) => {
+      const base = createInput(['Tackle'], ['Tackle', 'Toxic'], {
+        name: 'Electrode',
+        species: 'Electrode',
+        types: ['Electric'],
+        level: 50,
+        currentHp: 1,
+        item: undefined,
+      });
+      const snorlax = {
+        ...base.attacker,
+        name: 'Snorlax',
+        species: 'Snorlax',
+        types: ['Normal'] as const,
+        level: 50,
+        currentHp: hp,
+        item: undefined,
+        moves: ['Tackle'],
+      };
+      const lead = switchFirst
+        ? {
+            ...base.attacker,
+            name: 'Lead',
+            level: 50,
+            currentHp: 200,
+            moves: ['Growl'],
+          }
+        : snorlax;
+      const attackerRoster: BattlePlanRosterEntry[] = [
+        {
+          ...base.attackerRoster[0],
+          label: lead.name,
+          source: 'party',
+          combatant: lead,
+          moves: [move(switchFirst ? 'Growl' : 'Tackle')],
+        },
+        ...(switchFirst
+          ? [
+              {
+                ...base.attackerRoster[0],
+                id: 'b',
+                label: 'Snorlax',
+                source: 'party',
+                combatant: snorlax,
+                moves: [move('Tackle')],
+              },
+            ]
+          : []),
+      ];
+      const defenderRoster: BattlePlanRosterEntry[] = [
+        { ...base.defenderRoster[0], label: 'Electrode' },
+        {
+          ...base.defenderRoster[0],
+          id: 'd2',
+          label: 'Magikarp',
+          combatant: {
+            ...base.defender,
+            name: 'Magikarp',
+            species: 'Magikarp',
+            types: ['Water'],
+            ability: 'Swift Swim',
+            moves: ['Splash'],
+          },
+          moves: [move('Splash')],
+        },
+      ];
+      return {
+        generation: base.generation,
+        field: base.field,
+        attackerRoster,
+        defenderRoster,
+        attackerRosterId: 'a',
+        defenderRosterId: 'd',
+        lockStartingAttacker: true,
+        useRunAndBunAi: false,
+        safety: 'no-death' as const,
+        beamWidth: 3,
+        availableItems: [],
+      };
+    };
+
+    it.each([
+      [false, 'no-death'],
+      [true, 'no-death'],
+      [false, 'crit-safe'],
+      [true, 'crit-safe'],
+    ] as const)(
+      'continues every poisoned and unpoisoned branch (switch first: %s, %s)',
+      (switchFirst, safety) => {
+        const input = { ...conditionalBattle(200, switchFirst), safety };
+        const plan = buildFullAutoPlanAtSafety(
+          input,
+          200,
+          new Map(),
+          new Map(),
+        );
+        expect(plan.outcome).toBe('guaranteed-ko');
+        expect(
+          plan.conditionalPlan?.responses.map((r) => r.opponentMove),
+        ).toEqual(['Tackle', 'Toxic']);
+        if (!plan.conditionalPlan) throw new Error('Expected conditional plan');
+
+        const paths = (policy: AutoPlanConditionalPlan): BattlePlanAction[][] =>
+          policy.responses.flatMap((response) =>
+            response.next
+              ? paths(response.next).map((suffix) => [
+                  ...response.actions,
+                  ...suffix,
+                ])
+              : [[...response.actions]],
+          );
+        const allPaths = paths(plan.conditionalPlan);
+        expect(allPaths.length).toBeGreaterThanOrEqual(2);
+        const finalStatuses = allPaths.map((actions) => {
+          const results = buildBattlePlanResults({
+            ...input,
+            attacker: input.attackerRoster[0].combatant,
+            defender: input.defenderRoster[0].combatant,
+            actions,
+          });
+          const replacement = actions.findIndex(
+            (action) =>
+              action.type === 'switch' &&
+              action.actor === 'defender' &&
+              action.targetPokemonId === 'd2',
+          );
+          expect(replacement).toBeGreaterThan(0);
+          expect(results[replacement - 1].defenderHp.max).toBe(0);
+          expect(results.at(-1)?.defenderHp.max).toBe(0);
+          expect(
+            results.every((step) => !step.error && step.attackerHp.min > 0),
+          ).toBe(true);
+          return results.at(-1)?.statuses[switchFirst ? 'b' : 'a'];
+        });
+        expect(finalStatuses).toContain('tox');
+        expect(finalStatuses).toContain(undefined);
+      },
+    );
+
+    it('does not certify a plan when a response cannot survive the full battle', () => {
+      const plan = buildFullAutoPlanAtSafety(
+        conditionalBattle(40, false),
+        200,
+        new Map(),
+        new Map(),
+      );
+      expect(plan.outcome).toBe('no-ko');
+      expect(plan.conditionalPlan).toBeUndefined();
     });
   });
 
@@ -1945,6 +2294,79 @@ describe('buildFullAutoPlan', () => {
       'Search widened through beam widths 1, 3, 10.',
     );
   });
+
+  it('reports a budget-limited partial battle as incomplete', () => {
+    const input = createInput(['Thunderbolt'], ['Tackle'], {
+      species: 'Magikarp',
+      types: ['Water'],
+      ability: 'Swift Swim',
+      currentHp: 1,
+    });
+    const plan = buildFullAutoPlanAtSafety(
+      {
+        generation: input.generation,
+        field: input.field,
+        attackerRoster: input.attackerRoster,
+        defenderRoster: [
+          input.defenderRoster[0],
+          { ...input.defenderRoster[0], id: 'd2' },
+        ],
+        attackerRosterId: input.attackerRosterId,
+        defenderRosterId: input.defenderRosterId,
+        lockStartingAttacker: true,
+        useRunAndBunAi: false,
+        safety: 'no-death',
+        beamWidth: 1,
+      },
+      1,
+      new Map(),
+      new Map(),
+    );
+    expect(plan.actions.length).toBeGreaterThan(0);
+    expect(plan.outcome).toBe('no-ko');
+    expect(plan.remainingOpponentIds).toEqual(['d2']);
+    expect(plan.safetyTierAchieved).toBeUndefined();
+    expect(plan.notes).toContain(
+      'Incomplete plan: 1 opponent remains undefeated.',
+    );
+    expect(plan.notes.some((note) => note.includes('node budget'))).toBe(true);
+  });
+
+  it('does not claim a complete Camper Gavi win when its search is cut short', () => {
+    const input = camperGavi;
+    const plan = buildFullAutoPlanAtSafety(input, 1, new Map(), new Map());
+    const lead = input.attackerRoster.find(
+      (entry) => entry.id === plan.startingAttackerId,
+    )!;
+    const defender = input.defenderRoster.find(
+      (entry) => entry.id === input.defenderRosterId,
+    )!;
+    const results = buildBattlePlanResults({
+      ...input,
+      attacker: lead.combatant,
+      defender: defender.combatant,
+      attackerRosterId: lead.id,
+      actions: plan.actions,
+    });
+    const defeated = new Set<string>();
+    let activeDefenderId = defender.id;
+    for (const step of results) {
+      expect(step.error).toBeUndefined();
+      if (step.action.actor === 'defender' && step.action.type === 'switch') {
+        activeDefenderId = step.action.targetPokemonId;
+      }
+      if (step.defenderHp.max === 0) defeated.add(activeDefenderId);
+    }
+
+    expect(plan.outcome).toBe('no-ko');
+    expect(plan.safetyTierAchieved).toBeUndefined();
+    expect(plan.remainingOpponentIds).toEqual(
+      input.defenderRoster
+        .filter((entry) => !defeated.has(entry.id))
+        .map((entry) => entry.id),
+    );
+    expect(plan.remainingOpponentIds?.length).toBeGreaterThan(0);
+  }, 20_000);
 
   it('uses carried party condition and keeps a living lead', () => {
     const weak = createInput(['Thunderbolt'], ['Tackle'], {
@@ -2303,5 +2725,171 @@ describe('buildFullAutoPlan', () => {
     ).filter((c) => c.chip);
     expect(chips).toHaveLength(1);
     expect(chips[0]!.line.results.at(-1)!.defenderHp.max).toBeGreaterThan(0);
+  });
+
+  it.each(['no-death', 'crit-safe'] as const)(
+    'offers a safe chip line after the first turn at %s safety',
+    (safety) => {
+      const input = createInput(['Tackle'], ['Tackle'], { level: 100 });
+      const attacker = { ...input.attacker, level: 100 };
+      const base = {
+        ...input,
+        attacker,
+        attackerRoster: [{ ...input.attackerRoster[0], combatant: attacker }],
+        attackerFirstTurnOut: false,
+        allowChip: true,
+        safety,
+      };
+      const chips = planSegment(base, [undefined], undefined, 3).filter(
+        (candidate) => candidate.chip,
+      );
+      expect(chips).toHaveLength(1);
+      expect(chips[0]!.conditionalPlan?.responses).toHaveLength(1);
+      expect(chips[0]!.line.results.at(-1)!.defenderHp.min).toBeGreaterThan(0);
+      expect(
+        chips[0]!.line.results.every((step) => step.attackerHp.min > 0),
+      ).toBe(true);
+    },
+  );
+
+  it('does not offer a strict chip line when an opponent response can cause a faint', () => {
+    const input = createInput(['Tackle'], ['Tackle'], { level: 100 });
+    const attacker = { ...input.attacker, level: 100, currentHp: 1 };
+    const chips = planSegment(
+      {
+        ...input,
+        attacker,
+        attackerRoster: [{ ...input.attackerRoster[0], combatant: attacker }],
+        allowChip: true,
+        safety: 'no-death',
+      },
+      [undefined],
+      undefined,
+      3,
+    ).filter((candidate) => candidate.chip);
+    expect(chips).toHaveLength(0);
+  });
+
+  it('chips before switching to a priority attacker for a safe knockout', () => {
+    const input = createInput(['Tackle'], ['Tackle'], {
+      level: 100,
+      currentHp: 70,
+      item: undefined,
+    });
+    const lead = {
+      ...input.attacker,
+      level: 100,
+      currentHp: 40,
+      item: undefined,
+    };
+    const finisher = {
+      ...input.attacker,
+      level: 100,
+      currentHp: 55,
+      item: undefined,
+      moves: ['Extreme Speed'],
+    };
+    const attackerRoster: BattlePlanRosterEntry[] = [
+      { ...input.attackerRoster[0], source: 'party', combatant: lead },
+      {
+        ...input.attackerRoster[0],
+        id: 'b',
+        source: 'party',
+        combatant: finisher,
+        moves: [move('Extreme Speed')],
+      },
+    ];
+    const plan = buildFullAutoPlanAtSafety({
+      generation: 9,
+      field: input.field,
+      attackerRoster,
+      defenderRoster: input.defenderRoster,
+      attackerRosterId: 'a',
+      defenderRosterId: 'd',
+      lockStartingAttacker: true,
+      useRunAndBunAi: false,
+      safety: 'no-death',
+      beamWidth: 3,
+    });
+    const switchIndex = plan.actions.findIndex(
+      (action) =>
+        action.actor === 'attacker' &&
+        action.type === 'switch' &&
+        action.targetPokemonId === 'b',
+    );
+    expect(switchIndex).toBeGreaterThan(0);
+    expect(plan.actions.slice(0, switchIndex)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          actor: 'attacker',
+          type: 'move',
+          move: expect.objectContaining({ name: 'Tackle' }),
+        }),
+      ]),
+    );
+    const results = buildBattlePlanResults({
+      generation: 9,
+      field: input.field,
+      attacker: lead,
+      defender: input.defender,
+      attackerRoster,
+      defenderRoster: input.defenderRoster,
+      attackerRosterId: 'a',
+      defenderRosterId: 'd',
+      actions: plan.actions,
+    });
+    expect(results.at(-1)?.defenderHp.max).toBe(0);
+    expect(
+      results.every((step) => !step.error && step.attackerHp.min > 0),
+    ).toBe(true);
+  });
+
+  it('considers chip after a completed turn in whole-battle search', () => {
+    const input = createInput(['Tackle'], ['Tackle'], { level: 100 });
+    const attacker = { ...input.attacker, level: 100 };
+    const attackerRoster = [
+      { ...input.attackerRoster[0], source: 'party', combatant: attacker },
+      {
+        ...input.attackerRoster[0],
+        id: 'b',
+        source: 'party',
+        combatant: attacker,
+      },
+    ];
+    const history: BattlePlanAction[] = [
+      {
+        id: 'attacker-1',
+        actor: 'attacker',
+        type: 'move',
+        move: move('Tackle'),
+      },
+      {
+        id: 'defender-1',
+        actor: 'defender',
+        type: 'move',
+        move: move('Tackle'),
+      },
+      { id: 'end-1', actor: 'attacker', type: 'end-turn' },
+    ];
+    const plan = buildFullAutoPlanAtSafety({
+      generation: 9,
+      field: input.field,
+      attackerRoster,
+      defenderRoster: input.defenderRoster,
+      attackerRosterId: 'a',
+      defenderRosterId: 'd',
+      useRunAndBunAi: false,
+      safety: 'no-death',
+      beamWidth: 3,
+      continuationActions: history,
+    });
+    expect(plan.decisionTrace).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          decision: expect.stringContaining('matchup against'),
+          option: expect.stringContaining('(a); chip'),
+        }),
+      ]),
+    );
   });
 });

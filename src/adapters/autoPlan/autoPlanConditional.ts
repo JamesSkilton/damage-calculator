@@ -1,6 +1,7 @@
 import type { AutoPlanConditionalPlan } from './autoPlan.types';
 import type { AutoPlanLine } from './autoPlanHp';
 import type { BattleState } from './autoPlanState';
+import type { BattlePlanAction } from 'domain/battlePlan';
 import { lastDefenderHp, lowestAttackerHp } from './autoPlanCandidates';
 
 export function conditionalOutcomesCompatible(
@@ -89,4 +90,58 @@ export function appendConditionalContinuation(
         : { next: continuation }),
     })),
   };
+}
+
+export function appendConditionalActions(
+  policy: AutoPlanConditionalPlan,
+  actions: readonly BattlePlanAction[],
+): AutoPlanConditionalPlan {
+  return {
+    ...policy,
+    responses: policy.responses.map((response) =>
+      response.next
+        ? {
+            ...response,
+            next: appendConditionalActions(response.next, actions),
+          }
+        : { ...response, actions: [...response.actions, ...actions] },
+    ),
+  };
+}
+
+export function attachConditionalContinuations(
+  policy: AutoPlanConditionalPlan,
+  continuations: ReadonlyMap<
+    string,
+    {
+      actions: readonly BattlePlanAction[];
+      next?: AutoPlanConditionalPlan;
+    }
+  >,
+  prefix: readonly BattlePlanAction[] = [],
+): AutoPlanConditionalPlan | undefined {
+  const responses: AutoPlanConditionalPlan['responses'][number][] = [];
+  for (const response of policy.responses) {
+    const actions = [...prefix, ...response.actions];
+    if (response.next) {
+      const next = attachConditionalContinuations(
+        response.next,
+        continuations,
+        actions,
+      );
+      if (!next) return undefined;
+      responses.push({ ...response, next });
+    } else {
+      const continuation = continuations.get(
+        JSON.stringify(actions.map((action) => action.id)),
+      );
+      if (!continuation) return undefined;
+      responses.push({
+        ...response,
+        actions: [...response.actions, ...continuation.actions],
+        ...(continuation.next ? { next: continuation.next } : {}),
+      });
+    }
+  }
+  return { ...policy, responses };
 }

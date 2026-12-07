@@ -423,6 +423,77 @@ export function searchWithItem(
   const usableSetup = locked ? [] : setupMoves;
   const lineDecision = `move line (${input.attackerRosterId} vs ${input.defenderRosterId}; ${item ?? 'no item'})`;
   if (input.safety === 'crit-safe' || input.safety === 'no-death') {
+    const initialLine: Line = {
+      actions: [],
+      results: [],
+      sleepServed: false,
+      setupUsed: 0,
+      statusUsed: false,
+      lockedMove: input.attackerLockedMove,
+    };
+    const chips: Candidate[] = [];
+    if (input.allowChip) {
+      for (const move of orderedDamagingMoves) {
+        if (
+          (initialLine.lockedMove && move.name !== initialLine.lockedMove) ||
+          (move.name === 'Fake Out' && input.attackerFirstTurnOut === false)
+        )
+          continue;
+        const responses = chooseDefenderMoves(initialLine);
+        const branches: { opponentMove: string; line: Line }[] = [];
+        for (const response of responses.length ? responses : [undefined]) {
+          const result = playTurnAgainstMove(initialLine, move, response?.name);
+          if (!('line' in result)) break;
+          const end = result.line.results.at(-1)!;
+          const initialDefenderHp =
+            input.defender.currentHp > 0
+              ? input.defender.currentHp
+              : end.maxHp.defender;
+          if (
+            end.defenderHp.min === 0 ||
+            end.defenderHp.max >= initialDefenderHp
+          )
+            break;
+          branches.push({
+            opponentMove: response?.name ?? 'no move',
+            line: result.line,
+          });
+        }
+        if (branches.length !== Math.max(1, responses.length)) continue;
+        const representative = branches.find(({ line }) =>
+          branches.every(
+            ({ line: other }) =>
+              (lowestAttackerHp(line) ?? 0) <= (lowestAttackerHp(other) ?? 0) &&
+              lastDefenderHp(line) >= lastDefenderHp(other),
+          ),
+        );
+        if (!representative) continue;
+        const hpRisk = estimateLineFaintProbability(
+          input,
+          representative.line,
+          input.attackerRosterId,
+        );
+        chips.push({
+          attackerId: input.attackerRosterId,
+          item,
+          line: representative.line,
+          outcome: 'no-ko',
+          turns: 1,
+          faintProbability: hpRisk.probability,
+          hpDistribution: hpRisk.hpDistribution,
+          chip: true,
+          conditionalPlan: {
+            turn: 1,
+            attackerMove: move.name,
+            responses: branches.map(({ opponentMove, line }) => ({
+              opponentMove,
+              actions: line.actions,
+            })),
+          },
+          conditionalOutcomes: branches.map(({ line }) => line),
+        });
+      }
+    }
     let policyNodes = 0;
     const solvePolicy = (
       line: Line,
@@ -561,18 +632,8 @@ export function searchWithItem(
       }
       return undefined;
     };
-    const policy = solvePolicy(
-      {
-        actions: [],
-        results: [],
-        sleepServed: false,
-        setupUsed: 0,
-        statusUsed: false,
-        lockedMove: input.attackerLockedMove,
-      },
-      1,
-    );
-    if (!policy) return [];
+    const policy = solvePolicy(initialLine, 1);
+    if (!policy) return chips;
     const hpRisk = estimateLineFaintProbability(
       input,
       policy.line,
@@ -590,6 +651,7 @@ export function searchWithItem(
         conditionalPlan: policy.policy,
         conditionalOutcomes: policy.terminalLines,
       },
+      ...chips,
     ];
   }
 

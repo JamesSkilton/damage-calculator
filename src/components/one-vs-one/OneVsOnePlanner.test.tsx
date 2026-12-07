@@ -32,6 +32,162 @@ afterEach(() => {
 });
 
 describe('one-vs-one battle planner', () => {
+  it.each(['imported-bunnelby', 'nuzlocke-bunnelby'])(
+    'updates the selected Pokémon when an evolution is imported (%s)',
+    async (id) => {
+      saveImportedPokemonSets([
+        {
+          id,
+          generation: 9,
+          species: 'Bunnelby',
+          level: 10,
+          nature: 'Serious',
+          evs: emptyStats(0),
+          ivs: emptyStats(31),
+          moves: ['Tackle'],
+        },
+      ]);
+      savePartyPokemonSetIds([id]);
+      render(
+        <MemoryRouter initialEntries={['/one-vs-one']}>
+          <App />
+        </MemoryRouter>,
+      );
+      fireEvent.click(screen.getByText('Manage party and imported Pokemon'));
+      fireEvent.click(
+        screen.getAllByRole('button', { name: 'Load Bunnelby into attacker' })[0],
+      );
+      fireEvent.change(screen.getByLabelText('Import Pokemon sets'), {
+        target: {
+          value: 'Diggersby\nAbility: Huge Power\nLevel: 25\n- Earthquake',
+        },
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'Import sets' }));
+
+      await waitFor(() =>
+        expect(loadImportedPokemonSets()).toMatchObject([
+          {
+            id,
+            species: 'Diggersby',
+            ability: 'Huge Power',
+            level: 25,
+            moves: ['Earthquake'],
+          },
+        ]),
+      );
+      expect(loadPartyPokemonSetIds()).toEqual([id]);
+      expect(
+        screen.getByRole('button', { name: 'Load Diggersby into attacker' }),
+      ).toBeInTheDocument();
+      const attacker = screen.getByRole('article', { name: /Attacker panel/ });
+      expect(within(attacker).getByText('Earthquake')).toBeVisible();
+    },
+  );
+
+  it('applies auto-plan actions when the current attacker is not saved in the box', async () => {
+    vi.stubGlobal('Worker', TestPlannerWorker);
+    vi.spyOn(autoPlan, 'buildFullAutoPlan').mockReturnValue({
+      startingAttackerId: 'current-attacker',
+      attackerItem: undefined,
+      actions: [
+        {
+          id: 'hit',
+          actor: 'attacker',
+          type: 'move',
+          move: createMoveDraft('Tackle'),
+        },
+      ],
+      itemChanges: {},
+      outcome: 'guaranteed-ko',
+      safetyTierAchieved: 'no-death',
+      turns: 1,
+      notes: [],
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/one-vs-one']}>
+        <App />
+      </MemoryRouter>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Plan battle' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Auto plan' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Auto plan battle' }));
+
+    expect(await screen.findByLabelText('Actor')).toBeInTheDocument();
+    expect(
+      screen.getByText(/saved party was not updated/i),
+    ).toBeVisible();
+    expect(loadPartyPokemonSetIds()).toEqual([]);
+  });
+
+  it('lets the defender panel compare another Pokémon without changing the planned defender', async () => {
+    vi.stubGlobal('Worker', TestPlannerWorker);
+    const makeSet = (id: string, species: string) => ({
+      id,
+      generation: 9 as const,
+      species,
+      level: 50,
+      nature: 'Serious',
+      evs: emptyStats(0),
+      ivs: emptyStats(31),
+      moves: ['Tackle'],
+    });
+    saveImportedPokemonSets([
+      makeSet('eevee', 'Eevee'),
+      makeSet('pikachu', 'Pikachu'),
+    ]);
+    const buildFullAutoPlan = vi
+      .spyOn(autoPlan, 'buildFullAutoPlan')
+      .mockReturnValue({
+        startingAttackerId: 'current-attacker',
+        attackerItem: undefined,
+        actions: [],
+        itemChanges: {},
+        outcome: 'no-ko',
+        safetyTierAchieved: 'no-death',
+        turns: 0,
+        notes: [],
+      });
+    render(
+      <MemoryRouter initialEntries={['/one-vs-one']}>
+        <App />
+      </MemoryRouter>,
+    );
+    const selectDefender = (name: string) => {
+      const defender = screen.getByRole('article', { name: /Defender panel/ });
+      fireEvent.click(
+        within(defender).getByRole('button', { name: 'Change Pokémon' }),
+      );
+      const picker = within(defender).getByRole('textbox', { name: 'Pokémon' });
+      fireEvent.focus(picker);
+      fireEvent.change(picker, { target: { value: name } });
+      fireEvent.click(
+        within(defender).getByRole('option', {
+          name: new RegExp(`${name} \\[Imported\\]`),
+        }),
+      );
+      fireEvent.click(within(defender).getByRole('button', { name: 'Done' }));
+    };
+    selectDefender('Eevee');
+    fireEvent.click(screen.getByRole('button', { name: 'Plan battle' }));
+    selectDefender('Pikachu');
+    expect(
+      screen.getByText('Matchups vs Pikachu:', { exact: false }),
+    ).toBeVisible();
+    expect(
+      screen.getByRole('textbox', { name: 'Defender starting Pokémon' }),
+    ).toHaveAttribute('placeholder', 'Eevee');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Auto plan' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Auto plan battle' }));
+    await waitFor(() => expect(buildFullAutoPlan).toHaveBeenCalledOnce());
+    const input = buildFullAutoPlan.mock.calls[0][0];
+    expect(
+      input.defenderRoster.find((entry) => entry.id === input.defenderRosterId)
+        ?.combatant.species,
+    ).toBe('Eevee');
+  });
+
   it('keeps the existing party when replacement is declined and selects a box lead when accepted', async () => {
     vi.stubGlobal('Worker', TestPlannerWorker);
     const makeSet = (id: string, species: string) => ({
@@ -64,6 +220,7 @@ describe('one-vs-one battle planner', () => {
       ],
       itemChanges: {},
       outcome: 'guaranteed-ko',
+      safetyTierAchieved: 'no-death',
       turns: 1,
       notes: [],
     });
@@ -77,6 +234,7 @@ describe('one-vs-one battle planner', () => {
       screen.getByRole('button', { name: 'Load Pikachu into attacker' }),
     );
     fireEvent.click(screen.getByRole('button', { name: 'Plan battle' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Auto plan' }));
     fireEvent.click(screen.getByRole('button', { name: 'Auto plan battle' }));
     expect(loadPartyPokemonSetIds()).toEqual(['old']);
     expect(
@@ -84,6 +242,7 @@ describe('one-vs-one battle planner', () => {
     ).toBeInTheDocument();
 
     confirm.mockReturnValue(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Auto plan' }));
     fireEvent.click(screen.getByRole('button', { name: 'Auto plan battle' }));
     await waitFor(() => expect(loadPartyPokemonSetIds()).toEqual(['lead']));
     expect(
@@ -134,6 +293,7 @@ describe('one-vs-one battle planner', () => {
       ],
       itemChanges: { switch: 'Leftovers' },
       outcome: 'guaranteed-ko',
+      safetyTierAchieved: 'no-death',
       turns: 1,
       notes: [],
     });
@@ -148,6 +308,7 @@ describe('one-vs-one battle planner', () => {
       screen.getByRole('button', { name: 'Load Pikachu into attacker' }),
     );
     fireEvent.click(screen.getByRole('button', { name: 'Plan battle' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Auto plan' }));
     fireEvent.click(screen.getByRole('button', { name: 'Auto plan battle' }));
 
     await waitFor(() =>

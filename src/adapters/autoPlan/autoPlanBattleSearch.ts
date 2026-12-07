@@ -29,7 +29,9 @@ import {
   type ItemLoadoutChoices,
 } from './autoPlanCandidates';
 import {
+  appendConditionalActions,
   appendConditionalContinuation,
+  attachConditionalContinuations,
   conditionalBattleStatesCompatible,
   conditionalOutcomesCompatible,
 } from './autoPlanConditional';
@@ -69,6 +71,10 @@ import { recordDecision } from './autoPlanTrace';
 
 const MAX_PARTY_SIZE = 6;
 export const MAX_FULL_PLAN_SEARCH_NODES = 1500;
+
+interface FullPlanSearchBudget {
+  remaining: number;
+}
 
 interface FullPlanResultContext {
   input: FullAutoPlanInput;
@@ -114,6 +120,9 @@ function finalizeFullAutoPlan({
     bossOpponentId: bossOpponent?.id,
     safetyTierAchieved:
       outcome === 'no-ko' ? undefined : (input.safety ?? 'any'),
+    remainingOpponentIds: aliveBattleRoster(input.defenderRoster, state).map(
+      (entry) => entry.id,
+    ),
     riskSources: getRiskSourcesFromResults(state.results),
     estimatedFaintProbability: state.faintProbability,
     conditionalPlan: state.conditionalPlan,
@@ -129,6 +138,7 @@ export function buildFullAutoPlanAtSafety(
   loadoutOverride?: ReadonlyMap<string, string | undefined>,
   loadoutChoices?: ItemLoadoutChoices,
   onProgress?: (message: string) => void,
+  sharedBudget?: FullPlanSearchBudget,
 ): AutoPlanResult {
   const { generation } = input;
   const beamWidth = Number.isFinite(input.beamWidth)
@@ -528,8 +538,262 @@ export function buildFullAutoPlanAtSafety(
     compareStates,
   });
 
-  let searchNodes = 0;
+  const searchBudget = sharedBudget ?? { remaining: searchNodeBudget };
   let nodeBudgetReached = false;
+  let conditionalBudgetReached = false;
+  const solveConditionalBranches = (
+    prefix: BattleState,
+    policy: AutoPlanConditionalPlan,
+    branches: readonly {
+      actions: readonly BattlePlanAction[];
+      state: BattleState;
+    }[],
+    beforePolicy?: AutoPlanConditionalPlan,
+  ): BattleState | undefined => {
+    const fail = (reason: string): undefined => {
+      recordDecision(
+        decisionTrace,
+        'conditional continuation',
+        policy.attackerMove,
+        1_000_000,
+        undefined,
+        'rejected',
+        reason,
+      );
+      return undefined;
+    };
+    const continuations = new Map<
+      string,
+      { actions: readonly BattlePlanAction[]; next?: AutoPlanConditionalPlan }
+    >();
+    const party = new Set(carriedPartyIds);
+    party.add(prefix.leadId);
+    let representative: BattleState | undefined;
+    let worstCost: BattleCost | undefined;
+    let faintProbability = 0;
+
+    const collectParty = (actions: readonly BattlePlanAction[]) => {
+      for (const action of actions) {
+        if (action.actor !== 'attacker') continue;
+        if (action.type === 'switch') party.add(action.targetPokemonId);
+        if (action.type === 'move' && action.pokemonId)
+          party.add(action.pokemonId);
+      }
+    };
+    const collectPolicyParty = (branchPolicy: AutoPlanConditionalPlan) => {
+      for (const response of branchPolicy.responses) {
+        collectParty(response.actions);
+        if (response.next) collectPolicyParty(response.next);
+      }
+    };
+
+    const validOpponentReplacements = (
+      actions: readonly BattlePlanAction[],
+      results: ReturnType<typeof simulate>,
+    ): boolean => {
+      if (!input.useRunAndBunAi) return true;
+      for (let index = history.length; index < actions.length; index++) {
+        const action = actions[index];
+        if (action.actor !== 'defender' || action.type !== 'switch') continue;
+        const previous = continueBattleState(
+          createInitialBattleState(input, prefix.leadId, new Map()),
+          actions.slice(0, index),
+          results.slice(0, index),
+          input.attackerRoster,
+        );
+        if (!previous.fainted.has(previous.defenderId)) continue;
+        const playerEntry = findEntry(
+          input.attackerRoster,
+          previous.attackerId,
+        );
+        if (!playerEntry) return false;
+        const player = snapshot(playerEntry, previous).combatant;
+        const candidates = alive(input.defenderRoster, previous).map((entry) =>
+          snapshot(entry, previous),
+        );
+        const ranked = chooseAiSwitchIn({
+          generation,
+          player,
+          playerHp: player.currentHp,
+          playerMoves: entryMoves(playerEntry).map((move) => move.name),
+          field: previous.results.at(-1)?.field ?? input.field,
+          useCombatantTypes: Boolean(history.length),
+          candidates: candidates.map((entry) => ({
+            id: entry.id,
+            combatant: entry.combatant,
+            moves: entry.moves.map((move) => move.name),
+          })),
+        });
+        if ((ranked[0]?.id ?? candidates[0]?.id) !== action.targetPokemonId)
+          return false;
+      }
+      return true;
+    };
+
+    const policyWins = (
+      branchPolicy: AutoPlanConditionalPlan,
+      actions: readonly BattlePlanAction[],
+    ): boolean => {
+      for (const response of branchPolicy.responses) {
+        const path = [...actions, ...response.actions];
+        if (response.next) {
+          if (!policyWins(response.next, path)) return false;
+          continue;
+        }
+        if (searchBudget.remaining <= 0) {
+          nodeBudgetReached = true;
+          return false;
+        }
+        searchBudget.remaining--;
+        const results = simulate([...path], prefix.leadId);
+        if (
+          results
+            .slice(history.length)
+            .some((step) => step.error || step.attackerHp.min === 0)
+        )
+          return false;
+        if (!validOpponentReplacements(path, results)) return false;
+        const end = continueBattleState(
+          createInitialBattleState(input, prefix.leadId, new Map()),
+          path,
+          results,
+          input.attackerRoster,
+        );
+        if (alive(input.defenderRoster, end).length !== 0) return false;
+      }
+      return true;
+    };
+
+    for (const branch of branches) {
+      if (searchBudget.remaining <= 0) {
+        nodeBudgetReached = true;
+        return fail('The shared search budget was exhausted.');
+      }
+      searchBudget.remaining--;
+      const branchNodeBudget = Math.min(
+        searchBudget.remaining,
+        Math.max(
+          20,
+          Math.floor(searchBudget.remaining / (branches.length + 1)),
+        ),
+      );
+      const branchBudget = { remaining: branchNodeBudget };
+      const continuation = buildFullAutoPlanAtSafety(
+        {
+          ...input,
+          attackerRosterId: prefix.leadId,
+          defenderRosterId: opponent.id,
+          lockStartingAttacker: true,
+          continuationActions: branch.state.actions,
+          allowContinuationSetupChanges:
+            !continuing || input.allowContinuationSetupChanges,
+        },
+        searchNodeBudget,
+        new Map(),
+        new Map(),
+        onProgress,
+        branchBudget,
+      );
+      searchBudget.remaining -= branchNodeBudget - branchBudget.remaining;
+      if (continuation.outcome !== 'guaranteed-ko') {
+        if (branchBudget.remaining <= 0) conditionalBudgetReached = true;
+        if (searchBudget.remaining <= 0) {
+          nodeBudgetReached = true;
+          return fail('The shared search budget was exhausted.');
+        }
+        return fail(
+          'No guaranteed safe continuation was found for a response within the search limits.',
+        );
+      }
+      const results = simulate(continuation.actions, prefix.leadId);
+      if (
+        results
+          .slice(history.length)
+          .some((step) => step.error || step.attackerHp.min === 0)
+      )
+        return fail('A response continuation contains an error or faint.');
+      if (!validOpponentReplacements(continuation.actions, results))
+        return fail(
+          'The opponent selects a different replacement in this branch.',
+        );
+      const finalState = continueBattleState(
+        createInitialBattleState(input, prefix.leadId, new Map()),
+        continuation.actions,
+        results,
+        input.attackerRoster,
+      );
+      if (alive(input.defenderRoster, finalState).length !== 0)
+        return fail('A response continuation does not defeat every opponent.');
+      collectParty(continuation.actions);
+      if (continuation.conditionalPlan)
+        collectPolicyParty(continuation.conditionalPlan);
+      if (party.size > MAX_PARTY_SIZE)
+        return fail(
+          'The conditional branches require more than six party members.',
+        );
+
+      const suffix = continuation.actions.slice(branch.state.actions.length);
+      let policyStart = suffix.length;
+      if (continuation.conditionalPlan) {
+        const firstActionIds = new Set(
+          continuation.conditionalPlan.responses.flatMap((response) =>
+            response.actions.map((action) => action.id),
+          ),
+        );
+        policyStart = suffix.findIndex((action) =>
+          firstActionIds.has(action.id),
+        );
+        if (policyStart < 0)
+          return fail(
+            'The continuation policy does not match its action list.',
+          );
+        if (
+          !policyWins(continuation.conditionalPlan, [
+            ...branch.state.actions,
+            ...suffix.slice(0, policyStart),
+          ])
+        )
+          return fail(
+            'A conditional continuation has an incomplete or unsafe path.',
+          );
+      }
+      continuations.set(
+        JSON.stringify(branch.actions.map((action) => action.id)),
+        {
+          actions: suffix.slice(0, policyStart),
+          next: continuation.conditionalPlan,
+        },
+      );
+      const cost = fullPlanSearchCosts.get(continuation);
+      if (
+        !representative ||
+        (cost && worstCost && compareCosts(cost, worstCost) > 0)
+      ) {
+        representative = finalState;
+        worstCost = cost;
+      }
+      faintProbability = Math.max(
+        faintProbability,
+        continuation.estimatedFaintProbability ?? 0,
+      );
+    }
+
+    const resolved = attachConditionalContinuations(policy, continuations);
+    if (!resolved || !representative)
+      return fail('The response policy does not match the simulated branches.');
+    const currentPolicy = beforePolicy
+      ? appendConditionalContinuation(beforePolicy, resolved)
+      : resolved;
+    return {
+      ...representative,
+      outcome: 'guaranteed-ko',
+      finished: true,
+      faintProbability,
+      conditionalPlan: prefix.conditionalPlan
+        ? appendConditionalContinuation(prefix.conditionalPlan, currentPolicy)
+        : currentPolicy,
+    };
+  };
   for (let iteration = 0; iteration < limit; iteration++) {
     onProgress?.(`searching battle step ${iteration + 1} of at most ${limit}`);
     const expanded: BattleState[] = [];
@@ -621,7 +885,18 @@ export function buildFullAutoPlanAtSafety(
           type: 'end-turn',
           replacement: true,
         });
-        expanded.push(advance(state, added, nextAttacker, nextDefender));
+        const replacement = advance(state, added, nextAttacker, nextDefender);
+        expanded.push(
+          state.conditionalPlan
+            ? {
+                ...replacement,
+                conditionalPlan: appendConditionalActions(
+                  state.conditionalPlan,
+                  added,
+                ),
+              }
+            : replacement,
+        );
         continue;
       }
 
@@ -631,6 +906,7 @@ export function buildFullAutoPlanAtSafety(
         ...attackerLeft.filter((entry) => entry.id !== state.attackerId),
       ];
       let generated = false;
+      let conditionalVictory = false;
       for (const entry of attackers) {
         const switching = entry.id !== state.attackerId;
         if (switching && !history.length) {
@@ -766,17 +1042,9 @@ export function buildFullAutoPlanAtSafety(
               rejectionReason =
                 'Rejected because at least one considered opponent response makes this switch unsafe.';
             } else {
-              trial = switchBranches.sort(
+              trial = [...switchBranches].sort(
                 (a, b) => (a.hp.get(entry.id) ?? 0) - (b.hp.get(entry.id) ?? 0),
               )[0]!;
-              if (
-                strict &&
-                defenderLeft.length > 1 &&
-                !conditionalBattleStatesCompatible(switchBranches)
-              ) {
-                rejectionReason =
-                  'Opponent responses leave different states; their separate continuations remain unresolved.';
-              }
               switchResponsePlan = {
                 turn:
                   state.actions.filter((action) => action.type === 'end-turn')
@@ -784,6 +1052,37 @@ export function buildFullAutoPlanAtSafety(
                 attackerMove: `Switch to ${entry.label}`,
                 responses: conditionalResponses,
               };
+              if (
+                strict &&
+                !conditionalBattleStatesCompatible(switchBranches)
+              ) {
+                const resolved = solveConditionalBranches(
+                  state,
+                  switchResponsePlan,
+                  switchBranches.map((branch) => ({
+                    actions: branch.actions.slice(state.actions.length),
+                    state: branch,
+                  })),
+                );
+                if (resolved) {
+                  const trace = recordDecision(
+                    decisionTrace,
+                    `matchup against ${defenderEntry.label}`,
+                    `${entry.label} (${entry.id}) (switch); conditional continuation`,
+                    0,
+                    resolved.hp.get(entry.id),
+                    'considered',
+                    'Each opponent response has a safe whole-battle continuation.',
+                  );
+                  expanded.push(resolved);
+                  if (trace) stateTraces.set(resolved, trace);
+                  generated = true;
+                  conditionalVictory = true;
+                  break;
+                }
+                rejectionReason =
+                  'Opponent responses leave different states and no safe continuation was found for every branch.';
+              }
             }
           }
           if (!rejectionReason && trial.fainted.has(entry.id)) {
@@ -873,10 +1172,7 @@ export function buildFullAutoPlanAtSafety(
                   initialPartyState: input.initialPartyState,
                 }
               : undefined,
-            allowChip:
-              beamWidth > 1 &&
-              trial.attackerFirstTurnOut !== false &&
-              attackerLeft.some((other) => other.id !== entry.id),
+            allowChip: attackerLeft.some((other) => other.id !== entry.id),
           },
           [attackerSnapshot.combatant.item],
           decisionTrace,
@@ -899,20 +1195,47 @@ export function buildFullAutoPlanAtSafety(
         }
 
         for (const segment of segments) {
-          if (searchNodes >= searchNodeBudget) {
+          if (searchBudget.remaining <= 0) {
             nodeBudgetReached = true;
             break stateExpansion;
           }
-          searchNodes++;
+          searchBudget.remaining--;
           const candidate: Candidate = {
             ...segment,
             turns: segment.turns + (switching ? 1 : 0),
           };
           if (
             strict &&
-            defenderLeft.length > 1 &&
+            (defenderLeft.length > 1 || candidate.chip) &&
             !conditionalOutcomesCompatible(candidate.conditionalOutcomes ?? [])
           ) {
+            const resolved = candidate.conditionalPlan
+              ? solveConditionalBranches(
+                  trial,
+                  candidate.conditionalPlan,
+                  (candidate.conditionalOutcomes ?? []).map((line) => ({
+                    actions: line.actions,
+                    state: advance(trial, line.actions),
+                  })),
+                  switchResponsePlan,
+                )
+              : undefined;
+            if (resolved) {
+              const trace = recordDecision(
+                decisionTrace,
+                `matchup against ${defenderEntry.label}`,
+                `${entry.label} (${entry.id})${switching ? ' (switch)' : ''}; conditional continuation`,
+                0,
+                resolved.hp.get(entry.id),
+                'considered',
+                'Each opponent response has a safe whole-battle continuation.',
+              );
+              expanded.push(resolved);
+              if (trace) stateTraces.set(resolved, trace);
+              generated = true;
+              conditionalVictory = true;
+              break;
+            }
             recordDecision(
               decisionTrace,
               `matchup against ${defenderEntry.label}`,
@@ -920,14 +1243,14 @@ export function buildFullAutoPlanAtSafety(
               1_000_000,
               lowestAttackerHp(candidate.line),
               'rejected',
-              'Opponent responses leave different states; their separate continuations remain unresolved.',
+              'Opponent responses leave different states and no safe continuation was found for every branch.',
             );
             continue;
           }
           const candidateTrace = recordDecision(
             decisionTrace,
             `matchup against ${defenderEntry.label}`,
-            `${entry.label} (${entry.id})${switching ? ' (switch)' : ''}; ${candidate.outcome}`,
+            `${entry.label} (${entry.id})${switching ? ' (switch)' : ''}; ${candidate.chip ? 'chip' : candidate.outcome}`,
             matchupCost(candidate),
             Math.min(
               lowestAttackerHp(candidate.line) ?? Number.MAX_SAFE_INTEGER,
@@ -1003,6 +1326,7 @@ export function buildFullAutoPlanAtSafety(
           if (candidateTrace) stateTraces.set(nextState, candidateTrace);
           generated = true;
         }
+        if (conditionalVictory) break;
       }
       if (!generated) {
         expanded.push({
@@ -1064,12 +1388,13 @@ export function buildFullAutoPlanAtSafety(
       finished: true,
       notes: ['Search found no viable non-dominated continuation.'],
     } satisfies BattleState);
-  let outcome = state.outcome;
-  if (alive(input.defenderRoster, state).length > 0) {
-    outcome = 'no-ko';
-  } else if (outcome === 'no-ko') {
-    outcome = 'risky-ko';
-  }
+  const remainingOpponents = alive(input.defenderRoster, state);
+  const outcome =
+    remainingOpponents.length > 0
+      ? 'no-ko'
+      : state.outcome === 'no-ko'
+        ? 'risky-ko'
+        : state.outcome;
   const finalLead = findEntry(input.attackerRoster, state.leadId)!;
   const notes = buildFullAutoPlanNotes({
     initialNotes,
@@ -1082,6 +1407,16 @@ export function buildFullAutoPlanAtSafety(
     startingAttackerId: start.id,
     finalLead,
   });
+  if (remainingOpponents.length > 0) {
+    notes.push(
+      `Incomplete plan: ${remainingOpponents.length} opponent${remainingOpponents.length === 1 ? ' remains' : 's remain'} undefeated.`,
+    );
+  }
+  if (conditionalBudgetReached) {
+    notes.push(
+      'A conditional continuation reached its branch budget, which reserves search capacity for other lines.',
+    );
+  }
   for (const trace of decisionTrace) {
     if (trace.decision === 'lead selection') {
       trace.status =

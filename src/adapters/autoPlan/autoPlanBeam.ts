@@ -153,6 +153,10 @@ export function createBattleStateScorer({
       0,
     );
   const compareStates = (a: BattleState, b: BattleState) => {
+    const aWon = aliveBattleRoster(input.defenderRoster, a).length === 0;
+    const bWon = aliveBattleRoster(input.defenderRoster, b).length === 0;
+    if (aWon !== bWon) return aWon ? -1 : 1;
+    if (a.finished !== b.finished) return a.finished ? 1 : -1;
     const aCost = stateCost(a);
     const bCost = stateCost(b);
     let costOrder: number;
@@ -168,7 +172,6 @@ export function createBattleStateScorer({
       );
     }
     if (costOrder !== 0) return costOrder;
-    if (a.finished !== b.finished) return a.finished ? 1 : -1;
     return 0;
   };
   return { stateCost, compareStates };
@@ -303,6 +306,8 @@ export function createBattleStateRetainer({
     if (beamWidth > 1) {
       const retainedForDominance: BattleState[] = [];
       ranked = ranked.filter((candidate) => {
+        if (aliveBattleRoster(defenderRoster, candidate).length === 0)
+          return true;
         const key = stateKey(candidate);
         const previous = transpositionTable.get(key);
         if (previous && compareStates(previous, candidate) <= 0) return false;
@@ -331,6 +336,22 @@ export function createBattleStateRetainer({
       retainedSet.add(candidate);
       leads.add(candidate.leadId);
       if (retained.length === leadSlots) break;
+    }
+    const matchups = new Set(
+      retained.map(
+        (state) =>
+          `${state.leadId}\u0000${state.attackerId}\u0000${state.defenderId}`,
+      ),
+    );
+    if (beamWidth > 1) {
+      for (const candidate of ranked) {
+        if (retained.length === beamWidth) break;
+        const key = `${candidate.leadId}\u0000${candidate.attackerId}\u0000${candidate.defenderId}`;
+        if (retainedSet.has(candidate) || matchups.has(key)) continue;
+        retained.push(candidate);
+        retainedSet.add(candidate);
+        matchups.add(key);
+      }
     }
     if (retained.length < beamWidth) {
       for (const candidate of ranked) {
