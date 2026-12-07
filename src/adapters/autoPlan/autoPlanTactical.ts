@@ -503,9 +503,8 @@ export function searchWithItem(
           if (!won && !continuation) {
             failed = true;
             if (responseTrace) {
-              responseTrace.status = 'rejected';
               responseTrace.reason =
-                'No continuation safely defeats the opponent within the turn limit.';
+                'Continuation unresolved within the tactical search limits.';
             }
             recordDecision(
               trace,
@@ -513,8 +512,8 @@ export function searchWithItem(
               `${move.name} if opponent uses ${response?.name ?? 'no move'}`,
               1_000_000 + turn,
               lowestAttackerHp(child),
-              'rejected',
-              'No continuation safely defeats the opponent within the turn limit.',
+              'considered',
+              'Continuation unresolved within the tactical search limits.',
             );
             break;
           }

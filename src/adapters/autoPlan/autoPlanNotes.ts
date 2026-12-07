@@ -30,7 +30,9 @@ export function accuracyNotes(actions: readonly BattlePlanAction[]): string[] {
 }
 
 export function faintProbabilityNote(probability: number): string {
-  return `Estimated chance of a party faint from damage rolls and critical hits: ${(probability * 100).toFixed(1)}%.`;
+  const percent = probability * 100;
+  const formatted = percent > 0 && percent < 0.05 ? '<0.1' : percent.toFixed(1);
+  return `Estimated chance of a party faint from damage rolls and critical hits: ${formatted}%.`;
 }
 
 export function getRiskSourcesFromResults(
@@ -66,7 +68,8 @@ export function getRiskSourcesFromTrace(
           (entry) =>
             (entry.decision.startsWith('opponent response') ||
               entry.decision.startsWith('switch response')) &&
-            entry.status === 'rejected',
+            entry.status === 'rejected' &&
+            /faint|unsafe/i.test(entry.reason),
         )
         .map(
           (entry) =>

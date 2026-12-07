@@ -21,6 +21,12 @@ export function conditionalOutcomesCompatible(
       JSON.stringify(end.statuses) !==
         JSON.stringify(representativeEnd.statuses) ||
       JSON.stringify(end.items) !== JSON.stringify(representativeEnd.items) ||
+      JSON.stringify(end.heldItems) !==
+        JSON.stringify(representativeEnd.heldItems) ||
+      JSON.stringify(end.eatenBerries) !==
+        JSON.stringify(representativeEnd.eatenBerries) ||
+      JSON.stringify(end.unburdenActive) !==
+        JSON.stringify(representativeEnd.unburdenActive) ||
       JSON.stringify(end.boosts) !== JSON.stringify(representativeEnd.boosts) ||
       JSON.stringify(end.types) !== JSON.stringify(representativeEnd.types) ||
       JSON.stringify(end.field) !== JSON.stringify(representativeEnd.field) ||
@@ -48,9 +54,21 @@ export function conditionalBattleStatesCompatible(
     const end = state.results.at(-1);
     return (
       !!end &&
+      state.attackerId === representative.attackerId &&
+      state.defenderId === representative.defenderId &&
+      state.attackerFirstTurnOut === representative.attackerFirstTurnOut &&
+      state.defenderFirstTurnOut === representative.defenderFirstTurnOut &&
+      JSON.stringify([...state.fainted].sort()) ===
+        JSON.stringify([...representative.fainted].sort()) &&
       JSON.stringify(end.statuses) ===
         JSON.stringify(representativeEnd.statuses) &&
       JSON.stringify(end.items) === JSON.stringify(representativeEnd.items) &&
+      JSON.stringify(end.heldItems) ===
+        JSON.stringify(representativeEnd.heldItems) &&
+      JSON.stringify(end.eatenBerries) ===
+        JSON.stringify(representativeEnd.eatenBerries) &&
+      JSON.stringify(end.unburdenActive) ===
+        JSON.stringify(representativeEnd.unburdenActive) &&
       JSON.stringify(end.boosts) === JSON.stringify(representativeEnd.boosts) &&
       JSON.stringify(end.types) === JSON.stringify(representativeEnd.types) &&
       JSON.stringify(end.field) === JSON.stringify(representativeEnd.field)

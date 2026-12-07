@@ -112,7 +112,8 @@ function finalizeFullAutoPlan({
     matchupMatrix,
     answerSets,
     bossOpponentId: bossOpponent?.id,
-    safetyTierAchieved: input.safety ?? 'any',
+    safetyTierAchieved:
+      outcome === 'no-ko' ? undefined : (input.safety ?? 'any'),
     riskSources: getRiskSourcesFromResults(state.results),
     estimatedFaintProbability: state.faintProbability,
     conditionalPlan: state.conditionalPlan,
@@ -774,7 +775,7 @@ export function buildFullAutoPlanAtSafety(
                 !conditionalBattleStatesCompatible(switchBranches)
               ) {
                 rejectionReason =
-                  'Opponent responses leave different status, boosts, items, or field states, so the remaining roster has no single safe continuation.';
+                  'Opponent responses leave different states; their separate continuations remain unresolved.';
               }
               switchResponsePlan = {
                 turn:
@@ -919,7 +920,7 @@ export function buildFullAutoPlanAtSafety(
               1_000_000,
               lowestAttackerHp(candidate.line),
               'rejected',
-              'Opponent responses leave different status, boosts, items, or field states, so one continuation cannot safely cover the remaining roster.',
+              'Opponent responses leave different states; their separate continuations remain unresolved.',
             );
             continue;
           }
@@ -1010,8 +1011,8 @@ export function buildFullAutoPlanAtSafety(
           notes: [
             ...state.notes,
             strict
-              ? 'No risk-free line exists against the next opponent; try a less strict safety setting.'
-              : 'No party member can make progress against the next opponent.',
+              ? 'No risk-free line was found against the next opponent within the search limits.'
+              : 'No line was found that makes progress against the next opponent within the search limits.',
           ],
           finished: true,
         });
@@ -1064,7 +1065,9 @@ export function buildFullAutoPlanAtSafety(
       notes: ['Search found no viable non-dominated continuation.'],
     } satisfies BattleState);
   let outcome = state.outcome;
-  if (outcome === 'no-ko' && alive(input.defenderRoster, state).length === 0) {
+  if (alive(input.defenderRoster, state).length > 0) {
+    outcome = 'no-ko';
+  } else if (outcome === 'no-ko') {
     outcome = 'risky-ko';
   }
   const finalLead = findEntry(input.attackerRoster, state.leadId)!;

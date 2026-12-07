@@ -142,7 +142,7 @@ export function buildFullAutoPlan(
       const result = {
         ...plan,
         decisionTrace: attemptedTrace,
-        safetyTierAchieved: tier,
+        safetyTierAchieved: plan.outcome === 'no-ko' ? undefined : tier,
         riskSources: allRiskSources,
         notes: [
           ...plan.notes,
@@ -154,14 +154,18 @@ export function buildFullAutoPlan(
           ...(beamWidths.length > 1
             ? [`Search widened through beam widths ${beamWidths.join(', ')}.`]
             : []),
-          `Safety tier achieved: ${safetyTierLabel(tier)}.`,
+          ...(plan.outcome === 'no-ko'
+            ? [
+                `Search did not establish a complete ${safetyTierLabel(tier)} plan.`,
+              ]
+            : [`Safety tier achieved: ${safetyTierLabel(tier)}.`]),
           ...(unknownInfo.length
             ? [`Zero-risk was skipped because ${unknownInfo.join(' and ')}.`]
             : []),
           ...(tier === requested
             ? []
             : [
-                `No plan met the requested ${requested} tier; returned the best line at ${tier}.`,
+                `No plan was found at the requested ${requested} tier within the search limits; returned the best line at ${tier}.`,
                 ...allRiskSources.map((source) => `Risk source: ${source}`),
               ]),
         ],
