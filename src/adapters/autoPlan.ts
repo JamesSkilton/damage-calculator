@@ -63,18 +63,22 @@ export function buildAutoPlan(input: AutoPlanInput): AutoPlanResult {
       return {
         ...plan,
         decisionTrace: attemptedTrace,
-        safetyTierAchieved: tier,
+        safetyTierAchieved: plan.outcome === 'no-ko' ? undefined : tier,
         riskSources: allRiskSources,
         notes: [
           ...plan.notes,
-          `Safety tier achieved: ${safetyTierLabel(tier)}.`,
+          ...(plan.outcome === 'no-ko'
+            ? [
+                `Search did not establish a complete ${safetyTierLabel(tier)} plan.`,
+              ]
+            : [`Safety tier achieved: ${safetyTierLabel(tier)}.`]),
           ...(unknownInfo.length
             ? [`Zero-risk was skipped because ${unknownInfo.join(' and ')}.`]
             : []),
           ...(tier === requested
             ? []
             : [
-                `No plan met the requested ${requested} tier; returned the best line at ${tier}.`,
+                `No plan was found at the requested ${requested} tier within the search limits; returned the best line at ${tier}.`,
                 ...allRiskSources.map((source) => `Risk source: ${source}`),
               ]),
         ],
@@ -105,7 +109,7 @@ function buildAutoPlanAtSafety(input: AutoPlanInput): AutoPlanResult {
       ? {
           ...empty,
           notes: [
-            'No risk-free line exists; try a less strict safety setting.',
+            'No risk-free line was found within the search limits.',
             'Assumes all moves hit; move accuracy is not modeled.',
           ],
         }

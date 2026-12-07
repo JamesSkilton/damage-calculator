@@ -184,7 +184,7 @@ export function buildFullAutoPlan(
           ...(tier === requested || plan.outcome === 'no-ko'
             ? []
             : [
-                `No plan met the requested ${requested} tier; returned the best line at ${tier}.`,
+                `No plan was found at the requested ${requested} tier within the search limits; returned the best line at ${tier}.`,
                 ...allRiskSources.map((source) => `Risk source: ${source}`),
               ]),
         ],

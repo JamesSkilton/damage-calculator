@@ -995,15 +995,64 @@ describe('battle planner turn summary', () => {
       ),
     );
     fireEvent.click(screen.getByRole('button', { name: 'Generate summary' }));
-    expect(summary.value).toContain('unsafe roll');
+    const detailedSummary = screen.getByLabelText(
+      'Plan summary',
+    ) as HTMLTextAreaElement;
+    expect(detailedSummary.value).toContain('unsafe roll');
     fireEvent.click(screen.getByRole('button', { name: 'Copy summary' }));
-    await waitFor(() => expect(writeText).toHaveBeenCalledWith(summary.value));
+    await waitFor(() =>
+      expect(writeText).toHaveBeenCalledWith(detailedSummary.value),
+    );
     expect(screen.getByText('Copied.')).toBeVisible();
     writeText.mockRejectedValueOnce(new Error('Clipboard denied'));
     fireEvent.click(screen.getByRole('button', { name: 'Copy summary' }));
     await waitFor(() =>
       expect(screen.getByText(/copy it manually/)).toBeVisible(),
     );
+    unmount();
+  });
+
+  it('invalidates an old summary and records the actual continuation attempt', () => {
+    vi.stubGlobal('Worker', TestPlannerWorker);
+    const { unmount } = render(
+      <BattlePlanner
+        {...base}
+        availableMoves={[]}
+        attackerMoves={[move]}
+        defenderMoves={[]}
+        actions={[hit, end]}
+        onActionsChange={() => {}}
+        onBack={() => {}}
+      />,
+    );
+    fireEvent.click(screen.getByText('Share plan summary'));
+    fireEvent.click(screen.getByRole('button', { name: 'Generate summary' }));
+    expect(screen.getByLabelText('Plan summary')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Auto plan' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Plan from here' }));
+    expect(screen.queryByLabelText('Plan summary')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Generate summary' }));
+    expect(
+      JSON.parse(
+        (screen.getByLabelText('Plan summary') as HTMLTextAreaElement).value,
+      ).lastAutoPlan,
+    ).toMatchObject({
+      status: 'running',
+      input: { continuationActions: JSON.parse(JSON.stringify([hit, end])) },
+    });
+    const worker = TestPlannerWorker.latest;
+    worker.send({ type: 'error', message: 'Search failed' });
+    expect(screen.queryByLabelText('Plan summary')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Generate summary' }));
+    expect(
+      JSON.parse(
+        (screen.getByLabelText('Plan summary') as HTMLTextAreaElement).value,
+      ).lastAutoPlan,
+    ).toMatchObject({
+      status: 'failed',
+      error: 'Search failed',
+      input: { continuationActions: JSON.parse(JSON.stringify([hit, end])) },
+    });
     unmount();
   });
 

@@ -1335,8 +1335,8 @@ export function buildFullAutoPlanAtSafety(
           notes: [
             ...state.notes,
             strict
-              ? 'No risk-free line was found against the next opponent; try a wider search or less strict safety setting.'
-              : 'No party member can make progress against the next opponent.',
+              ? 'No risk-free line was found against the next opponent within the search limits.'
+              : 'No line was found that makes progress against the next opponent within the search limits.',
           ],
           finished: true,
         });

@@ -10,6 +10,10 @@ import {
 import { camperGavi } from './fixtures/camperGavi';
 import { planSegment } from './autoPlan/autoPlanTactical';
 import { buildFullAutoPlanAtSafety } from './autoPlan/autoPlanBattleSearch';
+import {
+  faintProbabilityNote,
+  getRiskSourcesFromTrace,
+} from './autoPlan/autoPlanNotes';
 import { buildBattleCalcBreakdowns } from './battleCalc';
 import { buildBattlePlanResults } from './battlePlan';
 import { calculateBattleSpeed } from 'calc-runtime';
@@ -360,7 +364,7 @@ describe('Auto Plan baseline regressions', () => {
       safety: 'crit-safe',
     });
 
-    expect(plan.safetyTierAchieved).toBe('any');
+    expect(plan.safetyTierAchieved).toBeUndefined();
     expect(plan.riskSources?.join(' ')).toContain('Tackle is unsafe');
   });
 
@@ -640,7 +644,7 @@ describe('Auto Plan baseline regressions', () => {
           "lead": "a",
           "notes": [
             "Current held items already suit the plan.",
-            "No party member can make progress against the next opponent.",
+            "No line was found that makes progress against the next opponent within the search limits.",
             "No safe answer was found for Defender in the matchup matrix.",
             "Incomplete plan: 1 opponent remains undefeated.",
             "No complete plan was found within the search limits.",
@@ -1540,6 +1544,48 @@ describe('buildFullAutoPlan', () => {
       ).toBeLessThanOrEqual(6);
     }
     expect(progress.at(-1)!.completed + progress.at(-1)!.skipped).toBe(6);
+  });
+
+  it('does not certify an unfinished battle when the node budget is exhausted', () => {
+    const base = createInput(['Thunderbolt'], ['Tackle'], {
+      species: 'Magikarp',
+      types: ['Water'],
+      ability: 'Swift Swim',
+    });
+    const plan = buildFullAutoPlanAtSafety(
+      { ...base, safety: 'no-death', beamWidth: 3 },
+      0,
+      new Map(),
+      new Map(),
+    );
+    expect(plan.outcome).toBe('no-ko');
+    expect(plan.safetyTierAchieved).toBeUndefined();
+    expect(plan.notes).toContain(
+      'Search reached its 0-node budget; returning the best plan found so far.',
+    );
+  });
+
+  it('distinguishes unresolved continuations from simulated faint risks', () => {
+    expect(
+      getRiskSourcesFromTrace([
+        {
+          decision: 'opponent response (no-death)',
+          option: 'Tackle',
+          cost: 0,
+          status: 'rejected',
+          reason: 'Continuation unresolved within the tactical search limits.',
+        },
+        {
+          decision: 'opponent response (no-death)',
+          option: 'Thunderbolt',
+          cost: 0,
+          status: 'rejected',
+          reason: 'The attacker faints during this turn.',
+        },
+      ]),
+    ).toEqual(['Thunderbolt is unsafe: The attacker faints during this turn.']);
+    expect(faintProbabilityNote(0.00001)).toContain('<0.1%');
+    expect(faintProbabilityNote(0)).toContain('0.0%');
   });
 
   it('accounts for fallback tiers and skips unused item checks', () => {

@@ -523,6 +523,10 @@ export default function BattlePlanner({
     greedyComparisonStatus?.planKey === planKey &&
     greedyComparisonStatus.state === 'running';
   useEffect(() => {
+    setDiagnosticText('');
+    setCopyDiagnosticStatus('');
+  }, [planKey, currentFightName, includeDiagnosticDetails]);
+  useEffect(() => {
     latestPlanKey.current = planKey;
   }, [planKey]);
 
@@ -848,6 +852,8 @@ export default function BattlePlanner({
       input: planningInput,
       status: 'running',
     };
+    setDiagnosticText('');
+    setCopyDiagnosticStatus('');
     setLastAutoPlanAttempt(attempt);
     setAutoPlanSummary(undefined);
     setAutoPlanProgress({
@@ -871,6 +877,8 @@ export default function BattlePlanner({
         }
         worker.terminate();
         autoPlanWorker.current = null;
+        setDiagnosticText('');
+        setCopyDiagnosticStatus('');
         if (event.data.type === 'error') {
           setLastAutoPlanAttempt({
             ...attempt,
@@ -912,6 +920,7 @@ export default function BattlePlanner({
         if (autoPlanWorker.current !== worker) return;
         worker.terminate();
         autoPlanWorker.current = null;
+        setDiagnosticText('');
         setAutoPlanProgress(undefined);
         setLastAutoPlanAttempt({
           ...attempt,
@@ -927,6 +936,7 @@ export default function BattlePlanner({
         if (autoPlanWorker.current !== worker) return;
         worker.terminate();
         autoPlanWorker.current = null;
+        setDiagnosticText('');
         setAutoPlanProgress(undefined);
         setLastAutoPlanAttempt({
           ...attempt,
@@ -942,6 +952,7 @@ export default function BattlePlanner({
     } catch (error) {
       autoPlanWorker.current?.terminate();
       autoPlanWorker.current = null;
+      setDiagnosticText('');
       setAutoPlanProgress(undefined);
       setLastAutoPlanAttempt({
         ...attempt,
