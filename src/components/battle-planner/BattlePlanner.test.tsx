@@ -1028,6 +1028,7 @@ describe('battle planner turn summary', () => {
     fireEvent.click(screen.getByText('Share plan summary'));
     fireEvent.click(screen.getByRole('button', { name: 'Generate summary' }));
     expect(screen.getByLabelText('Plan summary')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Auto plan' }));
     fireEvent.click(screen.getByRole('button', { name: 'Plan from here' }));
     expect(screen.queryByLabelText('Plan summary')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Generate summary' }));
