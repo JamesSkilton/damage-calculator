@@ -370,7 +370,9 @@ export async function buildFullAutoPlanParallel(
                 ...allRiskSources.map((source) => `Risk source: ${source}`),
               ]),
           ...(fallbackReason
-            ? [`Parallel item trials unavailable; used serial fallback: ${fallbackReason}`]
+            ? [
+                `Parallel item trials were not used; serial search selected: ${fallbackReason}`,
+              ]
             : []),
         ],
       };

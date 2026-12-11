@@ -155,12 +155,17 @@ type FullBattleSearch = (
 
 export type OrderedFullBattleTrialRunner = (
   trials: readonly FullBattleLoadoutTrial[],
+  input: FullAutoPlanInput,
+  searchNodeBudget: number,
+  choices: ItemLoadoutChoices,
+  estimatedTrialDurationMs: number,
   evaluateTrial: (trial: FullBattleLoadoutTrial) => AutoPlanResult,
   onStarted: (trial: FullBattleLoadoutTrial) => void,
   onOrderedResult: (
     trial: FullBattleLoadoutTrial,
     result: AutoPlanResult,
   ) => void,
+  onFallback?: (reason: string) => void,
 ) => Promise<string | undefined>;
 
 export function optimizeFullBattleLoadout(
@@ -172,7 +177,7 @@ export function optimizeFullBattleLoadout(
   replanNodeBudget = searchNodeBudget,
   onCandidate?: (plan: AutoPlanResult) => void,
 ): AutoPlanResult {
-  let best = searchFullBattle(
+  const best = searchFullBattle(
     input,
     searchNodeBudget,
     undefined,
@@ -182,11 +187,10 @@ export function optimizeFullBattleLoadout(
   onSearchCompleted?.();
   onCandidate?.(best);
   const search = prepareFullBattleLoadout(input, best);
-  if (!search.choices?.size) return best;
+  if (!search.choices.size) return best;
   const reducer = createFullBattleLoadoutReducer(search, {
     onSearchCompleted,
     onCandidate,
-    onProgress,
   });
   for (const operation of search.operations) {
     if (operation.type === 'rejected') {
@@ -235,13 +239,13 @@ export async function optimizeFullBattleLoadoutParallel(
     (operation): operation is FullBattleLoadoutTrial =>
       operation.type === 'trial',
   );
+  if (!prepared.choices.size) return baseline;
   if (!trials.length) {
     const reducer = createFullBattleLoadoutReducer(prepared);
     for (const operation of prepared.operations) reducer.apply(operation);
     return reducer.finish();
   }
   const reducer = createFullBattleLoadoutReducer(prepared, {
-    onProgress,
     onSearchCompleted,
     onCandidate,
   });
@@ -254,23 +258,64 @@ export async function optimizeFullBattleLoadoutParallel(
       reducer.apply(prepared.operations[operationIndex++]);
     }
     if (prepared.operations[operationIndex] !== trial)
-      throw new Error('Loadout trial results must be reduced in enumeration order.');
+      throw new Error(
+        'Loadout trial results must be reduced in enumeration order.',
+      );
+  };
+  const evaluateTrial = (trial: FullBattleLoadoutTrial) => {
+    const reportTrial = (stage: string) =>
+      onProgress?.(
+        `item trial ${trial.sequence} of at most ${prepared.maxReplans}, ${stage}`,
+      );
+    return searchFullBattle(
+      input,
+      replanNodeBudget,
+      trial.assignment,
+      prepared.choices,
+      reportTrial,
+    );
+  };
+  const firstTrial = trials[0]!;
+  processRejectionsBefore(firstTrial);
+  onProgress?.(
+    `item trial ${firstTrial.sequence} of at most ${prepared.maxReplans}, preparing matchups`,
+  );
+  const firstTrialStartedAt = globalThis.performance?.now();
+  reducer.apply(firstTrial, evaluateTrial(firstTrial));
+  operationIndex++;
+  const remainingTrials = trials.slice(1);
+  if (!remainingTrials.length) {
+    while (operationIndex < prepared.operations.length) {
+      const operation = prepared.operations[operationIndex++];
+      if (operation.type !== 'rejected')
+        throw new Error('A loadout trial result was not received.');
+      reducer.apply(operation);
+    }
+    return reducer.finish();
+  }
+  const estimatedTrialDurationMs =
+    firstTrialStartedAt === undefined
+      ? 0
+      : Math.max(
+          0,
+          (globalThis.performance?.now() ?? firstTrialStartedAt) -
+            firstTrialStartedAt,
+        );
+  let fallbackReported = false;
+  const reportFallback = (reason: string) => {
+    fallbackReported = true;
+    onProgress?.(
+      `Parallel item trials not used; selecting serial search: ${reason}`,
+    );
+    onFallback?.(reason);
   };
   const fallback = await runTrials(
-    trials,
-    (trial) => {
-      const reportTrial = (stage: string) =>
-        onProgress?.(
-          `item trial ${trial.sequence} of at most ${prepared.maxReplans}, ${stage}`,
-        );
-      return searchFullBattle(
-        input,
-        replanNodeBudget,
-        trial.assignment,
-        prepared.choices,
-        reportTrial,
-      );
-    },
+    remainingTrials,
+    input,
+    replanNodeBudget,
+    prepared.choices,
+    estimatedTrialDurationMs,
+    evaluateTrial,
     (trial) =>
       onProgress?.(
         `item trial ${trial.sequence} of at most ${prepared.maxReplans}, preparing matchups`,
@@ -280,6 +325,7 @@ export async function optimizeFullBattleLoadoutParallel(
       reducer.apply(trial, result);
       operationIndex++;
     },
+    reportFallback,
   );
   while (operationIndex < prepared.operations.length) {
     const operation = prepared.operations[operationIndex++];
@@ -287,7 +333,7 @@ export async function optimizeFullBattleLoadoutParallel(
       throw new Error('A loadout trial result was not received.');
     reducer.apply(operation);
   }
-  if (fallback) onFallback?.(fallback);
+  if (fallback && !fallbackReported) reportFallback(fallback);
   return reducer.finish();
 }
 
@@ -304,11 +350,9 @@ export interface FullBattleLoadoutRejection {
 }
 
 export type FullBattleLoadoutOperation =
-  | FullBattleLoadoutTrial
-  | FullBattleLoadoutRejection;
+  FullBattleLoadoutTrial | FullBattleLoadoutRejection;
 
 export interface PreparedFullBattleLoadout {
-  baseline: AutoPlanResult;
   roster: readonly BattlePlanRosterEntry[];
   choices: ItemLoadoutChoices;
   operations: readonly FullBattleLoadoutOperation[];
@@ -338,7 +382,6 @@ export function prepareFullBattleLoadout(
   const maxReplans = fullPlanLoadoutReplanLimit(input);
   if (!choices?.size) {
     return {
-      baseline,
       roster,
       choices: choices ?? new Map(),
       operations,
@@ -558,7 +601,6 @@ export function prepareFullBattleLoadout(
     }
   }
   return {
-    baseline,
     roster,
     choices,
     operations,
@@ -571,7 +613,6 @@ export function prepareFullBattleLoadout(
 export function createFullBattleLoadoutReducer(
   prepared: PreparedFullBattleLoadout,
   callbacks: {
-    onProgress?: (message: string) => void;
     onSearchCompleted?: () => void;
     onCandidate?: (plan: AutoPlanResult) => void;
   } = {},

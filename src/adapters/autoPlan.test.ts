@@ -2,15 +2,20 @@ import { describe, expect, it } from 'vitest';
 import {
   buildAutoPlan,
   buildFullAutoPlan,
+  buildFullAutoPlanParallel,
   type AutoPlanInput,
   type AutoPlanOutcome,
   type AutoPlanProgress,
   type AutoPlanConditionalPlan,
+  type FullAutoPlanInput,
 } from './autoPlan';
 import { camperGavi } from './fixtures/camperGavi';
 import { planSegment } from './autoPlan/autoPlanTactical';
 import { buildFullAutoPlanAtSafety } from './autoPlan/autoPlanBattleSearch';
-import { rankLoadoutItemChoices } from './autoPlan/autoPlanLoadout';
+import {
+  rankLoadoutItemChoices,
+  type OrderedFullBattleTrialRunner,
+} from './autoPlan/autoPlanLoadout';
 import {
   analyzeMatchups,
   counterQualityFor,
@@ -97,6 +102,29 @@ function summarizePlan(plan: ReturnType<typeof buildFullAutoPlan>) {
           : action.type,
     ),
   };
+}
+
+function normalizeGeneratedActionIds<T>(value: T): T {
+  const actionIds = new Map<string, string>();
+  const normalize = (current: unknown): unknown => {
+    if (Array.isArray(current)) return current.map(normalize);
+    if (!current || typeof current !== 'object') return current;
+    const record = current as Record<string, unknown>;
+    const action =
+      typeof record.id === 'string' &&
+      typeof record.actor === 'string' &&
+      typeof record.type === 'string';
+    return Object.fromEntries(
+      Object.entries(record).map(([key, child]) => {
+        if (key !== 'id' || !action || typeof child !== 'string')
+          return [key, normalize(child)];
+        if (!actionIds.has(child))
+          actionIds.set(child, `generated-${actionIds.size + 1}`);
+        return [key, actionIds.get(child)];
+      }),
+    );
+  };
+  return normalize(value) as T;
 }
 
 function bruteForceShortFight(input: AutoPlanInput, maxTurns: number) {
@@ -3499,6 +3527,103 @@ describe('buildFullAutoPlan', () => {
           option: expect.stringContaining('(a); chip'),
         }),
       ]),
+    );
+  });
+
+  it('matches serial results when independent loadout trials finish out of order', async () => {
+    const base = createInput(['Tackle'], ['Tackle'], {
+      item: undefined,
+      level: 10,
+      currentHp: 10,
+    });
+    const attacker = {
+      ...base.attacker,
+      item: undefined,
+      level: 10,
+      currentHp: 10,
+    };
+    const input: FullAutoPlanInput = {
+      generation: 9,
+      field: base.field,
+      attackerRoster: [
+        { ...base.attackerRoster[0]!, source: 'party', combatant: attacker },
+        {
+          ...base.attackerRoster[0]!,
+          id: 'b',
+          source: 'party',
+          combatant: { ...attacker, name: 'Second attacker' },
+        },
+      ],
+      defenderRoster: base.defenderRoster,
+      attackerRosterId: 'a',
+      defenderRosterId: 'd',
+      useRunAndBunAi: false,
+      beamWidth: 1,
+      availableItems: [
+        { name: 'Oran Berry', quantity: 1 },
+        { name: 'Silk Scarf', quantity: 1 },
+      ],
+    };
+    const serial = buildFullAutoPlan(input);
+    const completionOrder: number[] = [];
+    const commitOrder: number[] = [];
+    const runner: OrderedFullBattleTrialRunner = async (
+      trials,
+      _input,
+      _budget,
+      _choices,
+      _estimatedTrialDurationMs,
+      evaluateTrial,
+      onStarted,
+      onOrderedResult,
+    ) => {
+      const evaluated = await Promise.all(
+        trials.map(
+          (trial) =>
+            new Promise<{
+              trial: (typeof trials)[number];
+              plan: ReturnType<typeof buildFullAutoPlan>;
+            }>((resolve) => {
+              onStarted(trial);
+              setTimeout(
+                () => {
+                  const plan = evaluateTrial(trial);
+                  completionOrder.push(trial.sequence);
+                  resolve({ trial, plan });
+                },
+                (trials.length - trial.sequence + 1) * 40,
+              );
+            }),
+        ),
+      );
+      evaluated
+        .sort((a, b) => a.trial.sequence - b.trial.sequence)
+        .forEach(({ trial, plan }) => {
+          commitOrder.push(trial.sequence);
+          onOrderedResult(trial, plan);
+        });
+      return undefined;
+    };
+    const progress: { completed: number; skipped: number }[] = [];
+    const parallel = await buildFullAutoPlanParallel(
+      input,
+      runner,
+      ({ completed, skipped }) => progress.push({ completed, skipped }),
+    );
+
+    expect(completionOrder.length).toBeGreaterThan(1);
+    expect(completionOrder[0]).toBeGreaterThan(completionOrder.at(-1)!);
+    expect(commitOrder).toEqual([...commitOrder].sort((a, b) => a - b));
+    expect(
+      progress.every(
+        (current, index) =>
+          index === 0 ||
+          (current.completed >= progress[index - 1]!.completed &&
+            current.skipped >= progress[index - 1]!.skipped),
+      ),
+    ).toBe(true);
+    expect(normalizeGeneratedActionIds(parallel)).toEqual(
+      normalizeGeneratedActionIds(serial),
     );
   });
 });

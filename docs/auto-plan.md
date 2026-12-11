@@ -125,6 +125,30 @@ items. These estimates are not a substitute for the whole-battle search:
 different trial ordering can change which combinations are reached before the
 budget, and isolated scores can miss useful interactions between items.
 
+The battle-planner worker evaluates independent item assignments in a pool of
+up to two nested workers, capped by reported hardware concurrency while
+reserving one logical processor for the coordinator. The baseline search and
+each trial's battle search (including its conditional continuations) remain
+serial. Assignments are enumerated before dispatch, and results,
+decision-trace entries, progress completion and provisional improvements are
+committed in their original order. Each trial keeps the existing minimum
+per-width node budget; parallelism does not increase or redistribute it. Trial
+cost and item-choice metadata is sent explicitly between workers, and generated
+action IDs are namespaced per run and trial so conditional references remain
+intact.
+
+The synchronous `buildFullAutoPlan` API remains serial for existing callers.
+When nested workers, sufficient reported hardware concurrency, or structured
+cloning are unavailable, the battle-planner worker selects the serial path
+before dispatching item trials and adds a fallback note to the result. Worker
+execution errors fail the run rather than silently returning partial results.
+For a fresh pool, small batches also stay serial when the estimated time saved
+by parallel execution is below the measured worker-startup overhead.
+Cancelling the planner terminates its coordinator worker and its nested trial
+workers. Parallel searches use additional memory for the coordinator and each
+worker's caches. The documented Node benchmarks exercise the synchronous API;
+they are not browser measurements of this worker pool.
+
 ## Risk and opponent behavior
 
 | UI setting | API value | Responses and survival |
@@ -310,6 +334,23 @@ that difference is too small to establish a reliable completion-time gain.
 The reduced case returned the same outcome, tier, turns and item assignment;
 its full trace hash changed because trial ordering changed.
 
+On 2026-12-11, a Vite/Chromium worker smoke test on a four-logical-processor
+browser ran a tiny width-1 case with two attackers, one opponent and four item
+trials. Two serial runs took 30.4 and 58.9 ms; two one-worker runs took 304.4
+and 321.3 ms; two two-worker runs took 368.7 and 391.2 ms. All six returned
+equivalent plans. The runs were grouped by mode, not randomized, and are not a
+controlled benchmark; they show that worker startup dominates small searches.
+For a reduced Camper Gavi case sliced to three attackers and two opponents,
+one serial run took 1187.5 ms (first candidate 444.9 ms) and one two-worker run
+took 1621.4 ms (first candidate 368.7 ms); both returned the same ten-trial,
+guaranteed-ko plan with Soft Sand on `player-0`. This is a single, uncontrolled
+comparison and the parallel run regressed completion time. The coordinator
+therefore runs the first trial serially, uses its measured duration to estimate
+the remaining work, and avoids a fresh pool when estimated savings are below
+1.5 seconds. The reduced Camper case subsequently estimated 308 ms of savings
+and selected serial execution. These smoke tests do not measure peak aggregate
+memory or establish performance on the full Laura workload.
+
 One full Laura replay with the new ordering took 470.783 seconds. Its first
 complete candidate appeared after 348.093 seconds and its last improved
 candidate after 410.320 seconds. It returned a nine-turn `any`-tier win with
@@ -324,6 +365,11 @@ do not establish a full-search speedup or identical action sequences.
   safety fallback, progressive widths and progress reporting.
 - `src/adapters/autoPlan/autoPlanBattleSearch.ts`: battle-state expansion,
   switching, replacements and conditional continuations.
+- `src/components/battle-planner/autoPlanWorker.ts` and
+  `autoPlanTrialPool.ts`: browser-worker coordinator, bounded trial pool and
+  ordered result reduction.
+- `src/components/battle-planner/autoPlanTrialWorker.ts`: isolated item-trial
+  worker.
 - `src/adapters/autoPlan/autoPlanTactical.ts`: turn-by-turn matchup search.
 - `src/adapters/autoPlan/autoPlanMatchups.ts` and `autoPlanBeam.ts`: matchup
   estimates, answer sets, state scoring and beam retention.
