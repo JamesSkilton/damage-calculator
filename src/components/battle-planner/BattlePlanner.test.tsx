@@ -14,9 +14,7 @@ import {
 import '@testing-library/jest-dom/vitest';
 import { buildBattlePlanResults } from 'adapters/battlePlan';
 import { buildFullAutoPlan, type FullAutoPlanInput } from 'adapters/autoPlan';
-import type {
-  AutoPlanResult as GreedyAutoPlanResult,
-} from 'adapters/autoPlanGreedy';
+import type { AutoPlanResult as GreedyAutoPlanResult } from 'adapters/autoPlanGreedy';
 import type { AutoPlanWorkerMessage } from './autoPlanWorkerMessages';
 import type { AutoPlanGreedyWorkerMessage } from './autoPlanGreedyWorkerMessages';
 import type { BattlePlanAction } from 'domain/battlePlan';
@@ -47,9 +45,7 @@ class TestPlannerWorker {
     act(() =>
       this.onmessage?.({
         data,
-      } as MessageEvent<
-        AutoPlanWorkerMessage | AutoPlanGreedyWorkerMessage
-      >),
+      } as MessageEvent<AutoPlanWorkerMessage | AutoPlanGreedyWorkerMessage>),
     );
   }
 }
@@ -487,7 +483,9 @@ describe('battle planner turn summary', () => {
     TestPlannerWorker.latest.send({ type: 'result', plan: greedyPlan });
 
     expect(
-      screen.getByRole('heading', { name: 'Side-by-side auto-plan comparison' }),
+      screen.getByRole('heading', {
+        name: 'Side-by-side auto-plan comparison',
+      }),
     ).toBeVisible();
     expect(screen.getByText(/Guaranteed KO/)).toBeVisible();
     expect(screen.getByText(/attacker uses Tackle/i)).toBeVisible();
@@ -1097,8 +1095,24 @@ describe('battle planner turn summary', () => {
     expect(screen.getByRole('status')).toHaveTextContent(
       'searching battle step 2',
     );
+    worker.send({
+      type: 'candidate',
+      plan: {
+        ...buildFullAutoPlan(worker.postMessage.mock.calls[0][0]),
+        safetyTierAchieved: 'any',
+      },
+    });
+    fireEvent.click(
+      screen.getByText('Provisional plan (search still running)'),
+    );
+    expect(screen.getByText(/Safety: Allow risk/)).toBeVisible();
+    expect(screen.getAllByText('attacker uses Tackle')[0]).toBeVisible();
+    expect(onActionsChange).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Cancel auto plan' }));
     expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
+    expect(
+      screen.queryByText('Provisional plan (search still running)'),
+    ).not.toBeInTheDocument();
     expect(worker.terminate).toHaveBeenCalledOnce();
     worker.send({
       type: 'result',
@@ -1125,7 +1139,17 @@ describe('battle planner turn summary', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Auto plan' }));
     fireEvent.click(screen.getByRole('button', { name: 'Auto plan battle' }));
     const worker = TestPlannerWorker.latest;
+    worker.send({
+      type: 'candidate',
+      plan: buildFullAutoPlan(worker.postMessage.mock.calls[0][0]),
+    });
+    expect(
+      screen.getByText('Provisional plan (search still running)'),
+    ).toBeInTheDocument();
     rerender(<BattlePlanner {...props} actions={[hit]} />);
+    expect(
+      screen.queryByText('Provisional plan (search still running)'),
+    ).not.toBeInTheDocument();
     worker.send({
       type: 'result',
       plan: buildFullAutoPlan(worker.postMessage.mock.calls[0][0]),

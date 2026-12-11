@@ -16,13 +16,7 @@ import {
 } from './battlePlanSnapshot';
 import { createHpRange, type ResolvedBattlePlanStep } from './battlePlanShared';
 
-export function runBattlePlan(
-  input: BattlePlanInput,
-  capturePartyState: boolean,
-): {
-  results: BattlePlanStepResult[];
-  partyState: BattlePlanPartyState;
-} {
+function createBattlePlanRunner(input: BattlePlanInput) {
   const state = createBattlePlanState(input);
   const resolve = (action: BattlePlanAction): ResolvedBattlePlanStep => {
     const activeEntry = state.getActiveEntry(action.actor);
@@ -43,10 +37,6 @@ export function runBattlePlan(
       };
     }
 
-    const berryEffects = createBattlePlanBerryEffects({
-      ...state,
-      getField: () => state.currentField,
-    });
     if (action.type === 'end-turn' && action.replacement) {
       state.flinchedIds.clear();
       return {
@@ -70,7 +60,7 @@ export function runBattlePlan(
         action,
         activeEntry,
         targetEntry,
-        berryEffects,
+        createBattlePlanBerryEffects(state),
       );
     }
 
@@ -79,12 +69,12 @@ export function runBattlePlan(
     };
     const step =
       action.type === 'end-turn'
-        ? resolveBattlePlanEndTurn({
-            ...state,
-            ...berryEffects,
+        ? resolveBattlePlanEndTurn(
+            state,
+            createBattlePlanBerryEffects(state),
             action,
             activeEntry,
-          })
+          )
         : action.type === 'state'
           ? resolveBattlePlanStateAction({
               ...state,
@@ -104,7 +94,7 @@ export function runBattlePlan(
     return step;
   };
 
-  const results = input.actions.map((action) => {
+  const step = (action: BattlePlanAction) => {
     state.stepEvents = [];
     state.stepHealing = [];
     if (action.type === 'move' && action.pokemonId) {
@@ -114,9 +104,44 @@ export function runBattlePlan(
       state.activeIds[action.actor] = action.pokemonId;
     }
     return snapshotBattlePlanStep(state, resolve(action));
-  });
+  };
+  return { step, partyState: () => snapshotBattlePlanParty(state) };
+}
+
+export function runBattlePlan(
+  input: BattlePlanInput,
+  capturePartyState: boolean,
+): {
+  results: BattlePlanStepResult[];
+  partyState: BattlePlanPartyState;
+} {
+  const runner = createBattlePlanRunner(input);
   return {
-    results,
-    partyState: capturePartyState ? snapshotBattlePlanParty(state) : {},
+    results: input.actions.map(runner.step),
+    partyState: capturePartyState ? runner.partyState() : {},
+  };
+}
+
+export function createBattlePlanResultSimulator(input: BattlePlanInput) {
+  let runner = createBattlePlanRunner(input);
+  let previousActions: readonly BattlePlanAction[] = [];
+  let previousResults: BattlePlanStepResult[] = [];
+  return (actions: readonly BattlePlanAction[]): BattlePlanStepResult[] => {
+    // Tactical search shares immutable action objects between related lines.
+    const extendsPrevious =
+      actions.length >= previousActions.length &&
+      previousActions.every((action, index) => action === actions[index]);
+    if (!extendsPrevious) {
+      runner = createBattlePlanRunner(input);
+      previousActions = [];
+      previousResults = [];
+    }
+    const results = [
+      ...previousResults,
+      ...actions.slice(previousActions.length).map(runner.step),
+    ];
+    previousActions = [...actions];
+    previousResults = [...results];
+    return results;
   };
 }

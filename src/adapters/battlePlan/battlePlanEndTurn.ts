@@ -1,81 +1,47 @@
-import type { BattleCombatant } from 'domain/combatant';
 import type {
   BattlePlanActor,
   BattlePlanEndTurnAction,
-  BattlePlanHealing,
-  BattlePlanHpRange,
-  BattlePlanInput,
   BattlePlanResidual,
   BattlePlanRosterEntry,
 } from 'domain/battlePlan';
-import type { BattleStatusName } from 'domain/shared';
 import {
   calculateEndOfTurnResidual,
   type EndOfTurnResidual,
 } from 'calc-runtime';
 import { curesStatus } from '../berries';
-import {
-  createHpRange,
-  type BattlePlanTrap,
-  type ResolvedBattlePlanStep,
-} from './battlePlanShared';
+import { createHpRange, type ResolvedBattlePlanStep } from './battlePlanShared';
+import type { createBattlePlanBerryEffects } from './battlePlanBerryEffects';
+import type { BattlePlanState } from './battlePlanState';
 
-interface EndTurnContext {
-  action: BattlePlanEndTurnAction;
-  activeEntry: BattlePlanRosterEntry;
-  generation: BattlePlanInput['generation'];
-  currentField: BattlePlanInput['field'];
-  cumulativeDamage: BattlePlanHpRange;
-  attackerHp: BattlePlanHpRange;
-  defenderHp: BattlePlanHpRange;
-  hpById: Map<string, BattlePlanHpRange>;
-  maxHpById: Map<string, number>;
-  statusById: Map<string, BattleStatusName | undefined>;
-  toxicCounterById: Map<string, number>;
-  typeOverridesById: Map<string, BattleCombatant['types']>;
-  traps: Map<string, BattlePlanTrap>;
-  flinchedIds: Set<string>;
-  stepHealing: BattlePlanHealing[];
-  getActiveEntry: (actor: BattlePlanActor) => BattlePlanRosterEntry | undefined;
-  getHp: (entry: BattlePlanRosterEntry) => BattlePlanHpRange;
-  updateUnconsumedHp: (
-    entry: BattlePlanRosterEntry,
-    update: (hp: BattlePlanHpRange) => BattlePlanHpRange,
-  ) => void;
-  heldItem: (entry: BattlePlanRosterEntry) => string | undefined;
-  isBerry: (item: string | undefined) => boolean;
-  canEat: (entry: BattlePlanRosterEntry) => boolean;
-  markConsumed: (entry: BattlePlanRosterEntry, certain: boolean) => void;
-  applyCheekPouch: (entry: BattlePlanRosterEntry, certain: boolean) => void;
-  eatHpBerry: (entry: BattlePlanRosterEntry) => number;
-}
-
-export function resolveBattlePlanEndTurn({
-  action,
-  activeEntry,
-  generation,
-  currentField,
-  cumulativeDamage,
-  attackerHp: initialAttackerHp,
-  defenderHp: initialDefenderHp,
-  hpById,
-  maxHpById,
-  statusById,
-  toxicCounterById,
-  typeOverridesById,
-  traps,
-  flinchedIds,
-  stepHealing,
-  getActiveEntry,
-  getHp,
-  updateUnconsumedHp,
-  heldItem,
-  isBerry,
-  canEat,
-  markConsumed,
-  applyCheekPouch,
-  eatHpBerry,
-}: EndTurnContext): ResolvedBattlePlanStep {
+export function resolveBattlePlanEndTurn(
+  state: BattlePlanState,
+  berryEffects: ReturnType<typeof createBattlePlanBerryEffects>,
+  action: BattlePlanEndTurnAction,
+  activeEntry: BattlePlanRosterEntry,
+): ResolvedBattlePlanStep {
+  const {
+    generation,
+    currentField,
+    cumulativeDamage,
+    attackerHp: initialAttackerHp,
+    defenderHp: initialDefenderHp,
+    hpById,
+    maxHpById,
+    statusById,
+    toxicCounterById,
+    typeOverridesById,
+    traps,
+    flinchedIds,
+    stepHealing,
+    getActiveEntry,
+    getHp,
+    updateUnconsumedHp,
+    heldItem,
+    isBerry,
+    canEat,
+    markConsumed,
+  } = state;
+  const { applyCheekPouch, eatHpBerry } = berryEffects;
   let attackerHp = initialAttackerHp;
   let defenderHp = initialDefenderHp;
   flinchedIds.clear();

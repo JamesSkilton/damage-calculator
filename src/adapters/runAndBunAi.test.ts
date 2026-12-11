@@ -66,6 +66,33 @@ describe('predictAiGraph', () => {
     expect(graph.moves.find((move) => move.name === 'Toxic')?.chance).toBe(0);
     expect(graph.moves[0].name).toBe('Tackle');
   });
+
+  it('updates move probabilities when a cached matchup changes item or HP', () => {
+    const { input } = legacyParityFixtures.find(
+      (item) => item.id === 'gen9-comet-punch',
+    )!;
+    const base = {
+      generation: 9 as const,
+      ai: input.attacker,
+      player: input.defender,
+      field: input.field,
+      aiHp: 100,
+      playerHp: 100,
+      aiMoves: ['Toxic', 'Tackle'],
+      playerMoves: ['Tackle'],
+      firstTurnOut: true,
+    };
+    const tackleChance = (item: string | undefined, playerHp: number) =>
+      predictAiGraph(
+        { ...base, ai: { ...base.ai, item }, playerHp },
+        { cacheDamageBreakdowns: true },
+      ).moves.find((move) => move.name === 'Tackle')!.chance;
+
+    expect(tackleChance(undefined, 100)).toBeCloseTo(0.9);
+    expect(tackleChance('Silk Scarf', 100)).toBe(1);
+    expect(tackleChance(undefined, 200)).toBeCloseTo(0.6);
+    expect(tackleChance(undefined, 100)).toBeCloseTo(0.9);
+  });
 });
 
 describe('chooseAiSwitchIn', () => {

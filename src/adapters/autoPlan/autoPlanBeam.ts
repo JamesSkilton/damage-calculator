@@ -11,6 +11,7 @@ import type {
 } from './autoPlan.types';
 import { aliveBattleRoster, type BattleState } from './autoPlanState';
 import { expectedHpFromDistribution } from './autoPlanHp';
+import { counterQualityFor } from './autoPlanMatchups';
 
 interface BattleStateRetainerOptions {
   beamWidth: number;
@@ -27,7 +28,7 @@ interface BattleStateScorerOptions {
   beamWidth: number;
   input: Pick<
     FullAutoPlanInput,
-    'attackerRoster' | 'defenderRoster' | 'initialPartyState'
+    'attackerRoster' | 'defenderRoster' | 'initialPartyState' | 'safety'
   >;
   initialHpDistribution: ReadonlyMap<string, AutoPlanHpDistribution>;
   matchupAnalyses: ReadonlyMap<string, MatchupAnalysis>;
@@ -53,6 +54,7 @@ export function createBattleStateScorer({
     );
     const remainingOpponents = aliveBattleRoster(input.defenderRoster, state);
     let answerSetLoss = 0;
+    let counterQualityLoss = 0;
     let weightedHpLost = 0;
     const safeAnswers = new Map(
       remainingOpponents.map((entry) => [
@@ -67,6 +69,30 @@ export function createBattleStateScorer({
         0,
         initialCount - (safeAnswers.get(defenderEntry.id)?.length ?? 0),
       );
+      for (const attackerEntry of input.attackerRoster) {
+        const analysis = matchupAnalyses.get(
+          `${attackerEntry.id}\u0000${defenderEntry.id}`,
+        );
+        if (!analysis?.safe) continue;
+        const initialQuality = !analysis.quickCounter
+          ? 1
+          : analysis.quickCounter.turns === 1
+            ? analysis.playerMovesFirst
+              ? 5
+              : 4
+            : analysis.playerMovesFirst
+              ? 3
+              : 2;
+        counterQualityLoss +=
+          initialQuality -
+          counterQualityFor(
+            input,
+            analysis,
+            attackerEntry.id,
+            defenderEntry.id,
+            state,
+          );
+      }
     }
     for (const entry of input.attackerRoster) {
       const maxHp = Math.max(
@@ -114,6 +140,7 @@ export function createBattleStateScorer({
       partyFaints,
       // Sub-percent risks (a double critical hit, for example) are ties, so structural costs decide.
       Math.round(state.faintProbability * 100) / 100,
+      counterQualityLoss,
       answerSetLoss,
       resourcesSpent,
       weightedHpLost,

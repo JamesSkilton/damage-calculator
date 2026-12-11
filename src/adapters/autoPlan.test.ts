@@ -10,6 +10,13 @@ import {
 import { camperGavi } from './fixtures/camperGavi';
 import { planSegment } from './autoPlan/autoPlanTactical';
 import { buildFullAutoPlanAtSafety } from './autoPlan/autoPlanBattleSearch';
+import { rankLoadoutItemChoices } from './autoPlan/autoPlanLoadout';
+import {
+  analyzeMatchups,
+  counterQualityFor,
+} from './autoPlan/autoPlanMatchups';
+import { createInitialBattleState } from './autoPlan/autoPlanState';
+import { createBattleStateScorer } from './autoPlan/autoPlanBeam';
 import {
   faintProbabilityNote,
   getRiskSourcesFromTrace,
@@ -221,6 +228,194 @@ function bruteForceShortFight(input: AutoPlanInput, maxTurns: number) {
   );
   return { branches: scored.length, best: scored[0] };
 }
+
+describe('counter estimates', () => {
+  it('uses the minimum damage roll rather than an optimistic one-hit KO', () => {
+    const input = createInput(['Tackle'], ['Splash'], {
+      ability: 'Overgrow',
+      item: undefined,
+    });
+    const damage = buildBattleCalcBreakdowns({
+      generation: input.generation,
+      attacker: input.attacker,
+      defender: input.defender,
+      field: input.field,
+      moves: input.attackerMoves,
+    })[0].details!.possibleDamage;
+    expect(damage[0]).toBeLessThan(damage.at(-1)!);
+    const defender = {
+      ...input.defenderRoster[0],
+      combatant: { ...input.defender, currentHp: damage.at(-1)! },
+    };
+    const { matchupMatrix } = analyzeMatchups(
+      { ...input, defenderRoster: [defender], safety: 'no-death' },
+      [],
+    );
+    expect(matchupMatrix.d.a.turnsToKo).toBe(2);
+  });
+
+  it('respects move priority and surviving an attack before a slower knockout', () => {
+    const makeBattle = (attack: string) => {
+      const input = createInput([attack], ['Tackle'], {
+        species: 'Snorlax',
+        types: ['Normal'],
+        level: 50,
+        currentHp: 1,
+        ability: 'Immunity',
+        item: undefined,
+      });
+      const attacker = {
+        ...input.attackerRoster[0],
+        combatant: {
+          ...input.attacker,
+          level: 5,
+          currentHp: 1,
+          item: undefined,
+          boosts: { ...input.attacker.boosts, spe: -6 },
+        },
+      };
+      return {
+        ...input,
+        attackerRoster: [attacker],
+        safety: 'no-death' as const,
+      };
+    };
+    const priority = analyzeMatchups(makeBattle('Quick Attack'), []);
+    expect(priority.matchupMatrix.d.a).toMatchObject({
+      turnsToKo: 1,
+      playerMovesFirst: true,
+      safe: true,
+    });
+    const slower = analyzeMatchups(makeBattle('Tackle'), []);
+    expect(slower.matchupMatrix.d.a.safe).toBe(false);
+  });
+
+  it('does not count Fake Out as a counter after its first turn', () => {
+    const input = {
+      ...createInput(['Fake Out'], ['Splash'], { currentHp: 1 }),
+      safety: 'no-death' as const,
+    };
+    const fresh = createInitialBattleState(input, 'a', new Map());
+    const later = { ...fresh, attackerFirstTurnOut: false };
+    expect(
+      analyzeMatchups(input, [], false, fresh).matchupMatrix.d.a.safe,
+    ).toBe(true);
+    expect(
+      analyzeMatchups(input, [], false, later).matchupMatrix.d.a.safe,
+    ).toBe(false);
+  });
+
+  it('values the proven Monferno Fire Spin counter over Diggersby against Stufful', () => {
+    const input = createInput(
+      ['Tackle'],
+      ['Body Slam', 'Force Palm', 'Bulk Up'],
+      {
+        species: 'Stufful',
+        name: 'Stufful',
+        level: 17,
+        ability: 'Fluffy',
+        item: 'Sitrus Berry',
+        nature: 'Careful',
+        types: ['Normal', 'Fighting'],
+        ivs: { hp: 31, atk: 31, def: 31, spa: 31, spd: 31, spe: 31 },
+      },
+    );
+    const monfernoMoves = [
+      'Fire Spin',
+      'Low Sweep',
+      'Flame Wheel',
+      'Mach Punch',
+    ];
+    const diggersbyMoves = ['Take Down', 'Double Kick', 'Quick Attack', 'Dig'];
+    const monferno: BattlePlanRosterEntry = {
+      ...input.attackerRoster[0],
+      id: 'monferno',
+      label: 'Monferno',
+      combatant: {
+        ...input.attacker,
+        species: 'Monferno',
+        name: 'Monferno',
+        level: 21,
+        ability: 'Vital Spirit',
+        item: undefined,
+        nature: 'Quiet',
+        types: ['Fire', 'Fighting'],
+        ivs: { hp: 18, atk: 31, def: 31, spa: 31, spd: 5, spe: 28 },
+        moves: monfernoMoves,
+      },
+      moves: monfernoMoves.map(move),
+    };
+    const diggersby: BattlePlanRosterEntry = {
+      ...input.attackerRoster[0],
+      id: 'diggersby',
+      label: 'Diggersby',
+      combatant: {
+        ...input.attacker,
+        species: 'Diggersby',
+        name: 'Diggersby',
+        level: 21,
+        ability: 'Cheek Pouch',
+        item: 'Silk Scarf',
+        nature: 'Hardy',
+        types: ['Normal', 'Ground'],
+        ivs: { hp: 3, atk: 17, def: 8, spa: 10, spd: 23, spe: 22 },
+        moves: diggersbyMoves,
+      },
+      moves: diggersbyMoves.map(move),
+    };
+    const battle = {
+      ...input,
+      attackerRoster: [monferno, diggersby],
+      attackerRosterId: monferno.id,
+      safety: 'no-death' as const,
+      useRunAndBunAi: true,
+    };
+    const { matchupAnalyses, matchupMatrix, answerSets } = analyzeMatchups(
+      battle,
+      [],
+    );
+    const state = createInitialBattleState(battle, monferno.id, new Map());
+    const monfernoAnalysis = matchupAnalyses.get('monferno\u0000d')!;
+    const diggersbyAnalysis = matchupAnalyses.get('diggersby\u0000d')!;
+    expect(matchupMatrix.d.monferno.turnsToKo).toBe(2);
+    expect(matchupMatrix.d.monferno.bestMove).toBe('Fire Spin');
+    expect(
+      counterQualityFor(battle, monfernoAnalysis, 'monferno', 'd', state),
+    ).toBeGreaterThan(
+      counterQualityFor(battle, diggersbyAnalysis, 'diggersby', 'd', state),
+    );
+    const requiredHp = monfernoAnalysis.quickCounter!.requiredHp;
+    const incoming = monfernoAnalysis.opponentDamage;
+    expect(incoming).toBeGreaterThan(0);
+    const damaged = {
+      ...state,
+      hp: new Map([['monferno', requiredHp + incoming - 1]]),
+    };
+    expect(
+      counterQualityFor(battle, monfernoAnalysis, 'monferno', 'd', damaged),
+    ).toBeGreaterThan(0);
+    expect(
+      counterQualityFor(battle, monfernoAnalysis, 'monferno', 'd', {
+        ...damaged,
+        attackerId: 'diggersby',
+      }),
+    ).toBe(0);
+    const scorer = createBattleStateScorer({
+      beamWidth: 3,
+      input: battle,
+      initialHpDistribution: new Map(),
+      matchupAnalyses,
+      answerSets,
+      safeAnswersFor: () => ['monferno', 'diggersby'],
+    });
+    expect(
+      scorer.compareStates(
+        { ...state, hp: new Map([['diggersby', 1]]) },
+        { ...state, hp: new Map([['monferno', 1]]) },
+      ),
+    ).toBeLessThan(0);
+  });
+});
 
 describe('Auto Plan baseline regressions', () => {
   it('counts an unset combatant HP as full HP when deriving safe answers', () => {
@@ -1052,6 +1247,182 @@ describe('buildAutoPlan', () => {
     expect([undefined, 'Leftovers']).toContain(plan.attackerItem);
   });
 
+  it('filters unnecessary status berries from whole-battle item choices', () => {
+    const input = createInput(['Tackle'], ['Body Slam']);
+    const attacker = {
+      ...input.attackerRoster[0],
+      combatant: {
+        ...input.attacker,
+        ability: 'Overgrow',
+        item: undefined,
+      },
+    };
+    const defender = {
+      ...input.defenderRoster[0],
+      combatant: { ...input.defender, ability: 'Inner Focus' },
+    };
+    const choices = rankLoadoutItemChoices(
+      { ...input, attackerRoster: [attacker], defenderRoster: [defender] },
+      ['Cheri Berry', 'Pecha Berry', 'Lum Berry', 'Oran Berry'].map((name) => ({
+        name,
+        quantity: 1,
+      })),
+      [],
+    ).get('a');
+
+    expect(choices).toContain('Cheri Berry');
+    expect(choices).toContain('Lum Berry');
+    expect(choices).toContain('Oran Berry');
+    expect(choices).not.toContain('Pecha Berry');
+    const plan = buildFullAutoPlan({
+      ...input,
+      attackerRoster: [attacker],
+      defenderRoster: [defender],
+      beamWidth: 1,
+      availableItems: [
+        { name: 'Cheri Berry', quantity: 1 },
+        { name: 'Pecha Berry', quantity: 1 },
+      ],
+    });
+    const shortlist = plan.decisionTrace
+      ?.filter((entry) => entry.decision === 'isolated item shortlist')
+      .map((entry) => entry.option);
+    expect(shortlist).toContain(`${attacker.label}: Cheri Berry`);
+    expect(shortlist).not.toContain(`${attacker.label}: Pecha Berry`);
+  });
+
+  it('retains status berries for future opponents and existing conditions', () => {
+    const input = createInput(['Tackle'], ['Tackle']);
+    const attacker = {
+      ...input.attackerRoster[0],
+      combatant: {
+        ...input.attacker,
+        ability: 'Overgrow',
+        item: undefined,
+        status: 'brn' as const,
+      },
+    };
+    const defender = {
+      ...input.defenderRoster[0],
+      combatant: { ...input.defender, ability: 'Inner Focus' },
+    };
+    const future = {
+      ...defender,
+      id: 'future',
+      combatant: { ...defender.combatant, moves: ['Toxic'] },
+      moves: [move('Toxic')],
+    };
+    const choices = rankLoadoutItemChoices(
+      {
+        ...input,
+        attackerRoster: [attacker],
+        defenderRoster: [defender],
+        futureDefenderRoster: [future],
+      },
+      ['Pecha Berry', 'Rawst Berry', 'Chesto Berry'].map((name) => ({
+        name,
+        quantity: 1,
+      })),
+      [],
+    ).get('a');
+
+    expect(choices).toContain('Pecha Berry');
+    expect(choices).toContain('Rawst Berry');
+    expect(choices).not.toContain('Chesto Berry');
+  });
+
+  it('keeps berries when status sources or berry interactions are uncertain', () => {
+    const input = createInput(['Tackle'], ['Tackle']);
+    const attacker = {
+      ...input.attackerRoster[0],
+      combatant: { ...input.attacker, ability: 'Overgrow', item: undefined },
+    };
+    const defender = {
+      ...input.defenderRoster[0],
+      combatant: { ...input.defender, ability: 'Flame Body' },
+    };
+    const available = [{ name: 'Rawst Berry', quantity: 1 }];
+    const choices = rankLoadoutItemChoices(
+      { ...input, attackerRoster: [attacker], defenderRoster: [defender] },
+      available,
+      [],
+    ).get('a');
+    expect(choices).toContain('Rawst Berry');
+
+    const held = {
+      ...attacker,
+      combatant: { ...attacker.combatant, item: 'Rawst Berry' },
+    };
+    const safeDefender = {
+      ...defender,
+      combatant: { ...defender.combatant, ability: 'Inner Focus' },
+    };
+    const heldChoices = rankLoadoutItemChoices(
+      { ...input, attackerRoster: [held], defenderRoster: [safeDefender] },
+      available,
+      [],
+    ).get('a');
+    expect(heldChoices).toContain('Rawst Berry');
+
+    const unburden = {
+      ...attacker,
+      combatant: { ...attacker.combatant, ability: 'Unburden' },
+    };
+    const unburdenChoices = rankLoadoutItemChoices(
+      { ...input, attackerRoster: [unburden], defenderRoster: [safeDefender] },
+      available,
+      [],
+    ).get('a');
+    expect(unburdenChoices).toContain('Rawst Berry');
+
+    const unknownMove = {
+      ...safeDefender,
+      combatant: { ...safeDefender.combatant, moves: ['Poison Jab'] },
+      moves: [move('Poison Jab')],
+    };
+    const poisonChoices = rankLoadoutItemChoices(
+      { ...input, attackerRoster: [attacker], defenderRoster: [unknownMove] },
+      [{ name: 'Pecha Berry', quantity: 1 }],
+      [],
+    ).get('a');
+    expect(poisonChoices).toContain('Pecha Berry');
+
+    const continuationChoices = rankLoadoutItemChoices(
+      {
+        ...input,
+        attackerRoster: [attacker],
+        defenderRoster: [safeDefender],
+        continuationActions: [],
+      },
+      available,
+      [],
+    ).get('a');
+    expect(continuationChoices).toContain('Rawst Berry');
+  });
+
+  it('keeps berries for self-inflicted sleep and confusion', () => {
+    const input = createInput(['Tackle', 'Rest', 'Outrage'], ['Tackle']);
+    const attacker = {
+      ...input.attackerRoster[0],
+      combatant: { ...input.attacker, ability: 'Overgrow', item: undefined },
+    };
+    const defender = {
+      ...input.defenderRoster[0],
+      combatant: { ...input.defender, ability: 'Inner Focus' },
+    };
+    const choices = rankLoadoutItemChoices(
+      { ...input, attackerRoster: [attacker], defenderRoster: [defender] },
+      ['Chesto Berry', 'Persim Berry', 'Pecha Berry'].map((name) => ({
+        name,
+        quantity: 1,
+      })),
+      [],
+    ).get('a');
+    expect(choices).toContain('Chesto Berry');
+    expect(choices).toContain('Persim Berry');
+    expect(choices).not.toContain('Pecha Berry');
+  });
+
   it('considers owned healing berries and excludes items without stock', () => {
     const input = createInput(['Tackle'], ['Tackle'], {
       species: 'Magikarp',
@@ -1546,6 +1917,34 @@ describe('buildFullAutoPlan', () => {
     expect(progress.at(-1)!.completed + progress.at(-1)!.skipped).toBe(6);
   });
 
+  it('reports a complete provisional plan before the search finishes', () => {
+    const input = {
+      ...createInput(['Tackle'], [], { currentHp: 1 }),
+      safety: 'no-death' as const,
+      beamWidth: 1,
+      availableItems: [],
+    };
+    const events: string[] = [];
+    const candidates: ReturnType<typeof buildFullAutoPlan>[] = [];
+    const result = buildFullAutoPlan(
+      input,
+      ({ message }) => {
+        if (message === 'Search complete') events.push('complete');
+      },
+      (candidate) => {
+        events.push('candidate');
+        candidates.push(candidate);
+      },
+    );
+    expect(events[0]).toBe('candidate');
+    expect(events.at(-1)).toBe('complete');
+    expect(candidates[0].outcome).not.toBe('no-ko');
+    expect(candidates[0].safetyTierAchieved).toBe('no-death');
+    expect(summarizePlan(result)).toEqual(
+      summarizePlan(buildFullAutoPlan(input)),
+    );
+  });
+
   it('does not certify an unfinished battle when the node budget is exhausted', () => {
     const base = createInput(['Thunderbolt'], ['Tackle'], {
       species: 'Magikarp',
@@ -1735,6 +2134,166 @@ describe('buildFullAutoPlan', () => {
   });
 
   describe('whole-battle item search', () => {
+    it('tries the damage item where it changes the matchup first without dropping other trials', () => {
+      const original = camperGavi.attackerRoster[0];
+      const opponent = camperGavi.defenderRoster[0];
+      const tackle = move('Tackle');
+      const input = {
+        ...camperGavi,
+        attackerRoster: [
+          {
+            ...original,
+            id: 'weak',
+            label: 'Weak',
+            combatant: { ...original.combatant, level: 10, item: undefined },
+            moves: [tackle],
+          },
+          {
+            ...original,
+            id: 'strong',
+            label: 'Strong',
+            combatant: { ...original.combatant, level: 30, item: undefined },
+            moves: [tackle],
+          },
+        ],
+        defenderRoster: [
+          { ...opponent, combatant: { ...opponent.combatant, currentHp: 25 } },
+        ],
+        attackerRosterId: 'weak',
+        defenderRosterId: opponent.id,
+        beamWidth: 1,
+        safety: 'any' as const,
+        availableItems: [{ name: 'Silk Scarf', quantity: 1 }],
+      };
+
+      const plan = buildFullAutoPlan(input);
+      const trials = plan
+        .decisionTrace!.filter(
+          (entry) => entry.decision === 'whole-battle item allocation',
+        )
+        .map((entry) => entry.option);
+
+      expect(trials[0]).toBe('Strong: Silk Scarf');
+      expect(trials).toContain('Weak: Silk Scarf');
+      expect(plan.itemChanges).toEqual({ strong: 'Silk Scarf' });
+    });
+
+    it('keeps an owned item available even without a matching attacking move', () => {
+      const base = createInput(['Thunderbolt'], ['Tackle']);
+      const plan = buildFullAutoPlan({
+        ...base,
+        beamWidth: 1,
+        availableItems: [{ name: 'Silk Scarf', quantity: 1 }],
+      });
+
+      expect(plan.decisionTrace).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            decision: 'whole-battle item allocation',
+            option: `${base.attackerRoster[0].label}: Silk Scarf`,
+          }),
+        ]),
+      );
+    });
+
+    it('tries Choice Scarf first on the Pokémon that needs it to move first', () => {
+      const original = camperGavi.attackerRoster[0];
+      const opponent = camperGavi.defenderRoster[0];
+      const rosterEntry = (id: string, level: number, currentHp: number) => ({
+        ...original,
+        id,
+        label: id,
+        combatant: {
+          ...original.combatant,
+          level,
+          currentHp,
+          item: undefined,
+        },
+        moves: [move('Tackle')],
+      });
+      const plan = buildFullAutoPlan({
+        ...camperGavi,
+        attackerRoster: [
+          rosterEntry('fast', 30, 40),
+          rosterEntry('slow', 16, 1),
+        ],
+        defenderRoster: [
+          {
+            ...opponent,
+            combatant: {
+              ...opponent.combatant,
+              currentHp: 1,
+              moves: ['Headbutt'],
+            },
+            moves: [move('Headbutt')],
+          },
+        ],
+        attackerRosterId: 'fast',
+        defenderRosterId: opponent.id,
+        beamWidth: 1,
+        safety: 'no-death',
+        useRunAndBunAi: false,
+        availableItems: [{ name: 'Choice Scarf', quantity: 1 }],
+      });
+      const trials = plan
+        .decisionTrace!.filter(
+          (entry) => entry.decision === 'whole-battle item allocation',
+        )
+        .map((entry) => entry.option);
+
+      expect(trials[0]).toBe('slow: Choice Scarf');
+      expect(trials).toContain('fast: Choice Scarf');
+      expect(plan.safetyTierAchieved).toBe('no-death');
+    });
+
+    it('tries a status berry first where the opposing status move can matter', () => {
+      const original = camperGavi.attackerRoster[0];
+      const opponent = camperGavi.defenderRoster[0];
+      const rosterEntry = (
+        id: string,
+        types: typeof original.combatant.types,
+      ) => ({
+        ...original,
+        id,
+        label: id,
+        combatant: { ...original.combatant, item: undefined, types },
+        moves: [move('Tackle')],
+      });
+      const plan = buildFullAutoPlan({
+        ...camperGavi,
+        attackerRoster: [
+          rosterEntry('immune', ['Steel']),
+          rosterEntry('vulnerable', ['Normal']),
+        ],
+        defenderRoster: [
+          {
+            ...opponent,
+            combatant: {
+              ...opponent.combatant,
+              currentHp: 45,
+              moves: ['Toxic'],
+            },
+            moves: [move('Toxic')],
+          },
+        ],
+        attackerRosterId: 'immune',
+        defenderRosterId: opponent.id,
+        beamWidth: 1,
+        safety: 'no-death',
+        useRunAndBunAi: false,
+        availableItems: [{ name: 'Pecha Berry', quantity: 1 }],
+      });
+      const trials = plan
+        .decisionTrace!.filter(
+          (entry) => entry.decision === 'whole-battle item allocation',
+        )
+        .map((entry) => entry.option);
+
+      expect(trials[0]).toBe('vulnerable: Pecha Berry');
+      expect(trials).toContain('immune: Pecha Berry');
+      expect(plan.safetyTierAchieved).toBe('no-death');
+    });
+
     const itemBattle = (
       leadMove: string,
       defenderHp: number,
@@ -2842,6 +3401,56 @@ describe('buildFullAutoPlan', () => {
     expect(
       results.every((step) => !step.error && step.attackerHp.min > 0),
     ).toBe(true);
+  });
+
+  it('considers a chip switch even when another safe answer exists', () => {
+    const input = createInput(['Tackle'], ['Tackle'], {
+      level: 100,
+      currentHp: 70,
+      item: undefined,
+    });
+    const lead = { ...input.attacker, level: 100, currentHp: 90 };
+    const finisher = { ...lead, moves: ['Extreme Speed'] };
+    const incoming = buildBattleCalcBreakdowns({
+      generation: 9,
+      attacker: input.defender,
+      defender: lead,
+      field: input.field,
+      moves: input.defenderMoves,
+    })[0].details!.possibleDamage.at(-1)!;
+    const chip = { ...lead, currentHp: incoming * 2 + 1, moves: ['Constrict'] };
+    const roster: BattlePlanRosterEntry[] = [
+      { ...input.attackerRoster[0], combatant: lead },
+      {
+        ...input.attackerRoster[0],
+        id: 'b',
+        combatant: finisher,
+        moves: [move('Extreme Speed')],
+      },
+      {
+        ...input.attackerRoster[0],
+        id: 'c',
+        combatant: chip,
+        moves: [move('Constrict')],
+      },
+    ];
+    const plan = buildFullAutoPlanAtSafety({
+      ...input,
+      attackerRoster: roster,
+      lockStartingAttacker: true,
+      safety: 'no-death',
+      beamWidth: 3,
+    });
+    expect(plan.answerSets?.d).toContain('b');
+    expect(plan.answerSets?.d).not.toContain('c');
+    expect(plan.decisionTrace).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          decision: 'matchup against Defender',
+          option: expect.stringContaining('(c) (switch)'),
+        }),
+      ]),
+    );
   });
 
   it('considers chip after a completed turn in whole-battle search', () => {

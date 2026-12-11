@@ -192,6 +192,11 @@ export interface EndOfTurnResidual {
   inflictedStatus?: 'brn' | 'tox';
 }
 
+const residualGenerations = new Map<
+  BattleCombatant['generation'],
+  ReturnType<typeof getGeneration>
+>();
+
 /**
  * End-of-turn residual HP change for one combatant: status, weather, terrain,
  * and held-item / ability effects. `toxicCounter` is the number of end-of-turn
@@ -210,7 +215,11 @@ export function calculateEndOfTurnResidual({
   toxicCounter: number;
   types?: BattleCombatant['types'];
 }): EndOfTurnResidual {
-  const generation = getGeneration(generationNumber);
+  let generation = residualGenerations.get(generationNumber);
+  if (!generation) {
+    generation = getGeneration(generationNumber);
+    residualGenerations.set(generationNumber, generation);
+  }
   const pokemon = createPokemon(generation, combatant, types);
   const maxHp = pokemon.maxHP();
   const field = createField(fieldInput);

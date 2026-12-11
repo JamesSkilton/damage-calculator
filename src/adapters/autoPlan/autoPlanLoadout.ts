@@ -23,7 +23,8 @@ import {
   splitMoves,
 } from './autoPlanMoves';
 import { searchWithItem } from './autoPlanTactical';
-import { recordDecision } from './autoPlanTrace';
+import { statusBerryFilter } from './autoPlanStatusItems';
+import { lowestTraceHp, recordDecision } from './autoPlanTrace';
 
 import {
   fullPlanItemChoices,
@@ -32,6 +33,19 @@ import {
 } from './autoPlanResultMetadata';
 
 const MAX_LOADOUT_REPLANS = 12;
+
+type ItemBenefit = readonly [
+  completedMatchups: number,
+  reducedFaintRisk: number,
+  savedTurns: number,
+  retainedHp: number,
+];
+
+const itemBenefits = new WeakMap<
+  ItemLoadoutChoices,
+  ReadonlyMap<string, ReadonlyMap<string, ItemBenefit>>
+>();
+const NO_ITEM_BENEFIT: ItemBenefit = [0, 0, 0, 0];
 
 function typeBoostTrials(input: FullAutoPlanInput): {
   entry: BattlePlanRosterEntry;
@@ -146,6 +160,7 @@ export function optimizeFullBattleLoadout(
   onProgress?: (message: string) => void,
   onSearchCompleted?: () => void,
   replanNodeBudget = searchNodeBudget,
+  onCandidate?: (plan: AutoPlanResult) => void,
 ): AutoPlanResult {
   const { roster, uncertainItems } = input.allowContinuationSetupChanges
     ? continuationLoadout(input)
@@ -158,8 +173,30 @@ export function optimizeFullBattleLoadout(
     onProgress,
   );
   onSearchCompleted?.();
+  onCandidate?.(best);
   const choices = fullPlanItemChoices.get(best);
   if (!choices?.size) return best;
+  const benefits = itemBenefits.get(choices);
+  const benefitOf = (entry: BattlePlanRosterEntry, item: string | undefined) =>
+    benefits?.get(entry.id)?.get(toID(item ?? '')) ?? NO_ITEM_BENEFIT;
+  const benefitChange = (
+    entry: BattlePlanRosterEntry,
+    item: string | undefined,
+    current: string | undefined,
+  ): ItemBenefit => {
+    const next = benefitOf(entry, item);
+    const previous = benefitOf(entry, current);
+    return [
+      next[0] - previous[0],
+      next[1] - previous[1],
+      next[2] - previous[2],
+      next[3] - previous[3],
+    ];
+  };
+  const compareItemBenefits = (
+    a: { entry: BattlePlanRosterEntry; item: string | undefined },
+    b: { entry: BattlePlanRosterEntry; item: string | undefined },
+  ) => compareCosts(benefitOf(b.entry, b.item), benefitOf(a.entry, a.item));
   const visited = new Set<string>();
   const assignmentKey = (items: ReadonlyMap<string, string | undefined>) =>
     JSON.stringify(
@@ -300,16 +337,12 @@ export function optimizeFullBattleLoadout(
     onSearchCompleted?.();
     pending.push(new Map(assignment));
     const improves = compareItemTrials(trial, best) < 0;
-    const simulatedHp =
-      trial.decisionTrace
-        ?.map((decision) => decision.lowestSimulatedHp)
-        .filter((hp): hp is number => hp !== undefined) ?? [];
     const traceEntry = recordDecision(
       trace,
       'whole-battle item allocation',
       option,
       (trial.estimatedFaintProbability ?? 0) * 1_000_000 + trial.turns,
-      simulatedHp.length ? Math.min(...simulatedHp) : undefined,
+      lowestTraceHp(trial.decisionTrace),
       improves ? 'selected' : 'rejected',
       improves
         ? 'The whole-battle lexicographic cost improved.'
@@ -323,6 +356,7 @@ export function optimizeFullBattleLoadout(
       }
       best = trial;
       selectedTrace = traceEntry;
+      onCandidate?.(best);
     }
   };
 
@@ -362,7 +396,9 @@ export function optimizeFullBattleLoadout(
       if (budgetReached || firstAvailableOnly) break;
     }
   };
-  for (const { entry, item } of typeBoostTrials(input)) {
+  for (const { entry, item } of typeBoostTrials(input).sort(
+    compareItemBenefits,
+  )) {
     if (choices.get(entry.id)?.includes(item))
       tryItem(initialAssignment, entry, item, true);
     if (budgetReached) break;
@@ -411,9 +447,22 @@ export function optimizeFullBattleLoadout(
       ...alternatives.map((a) => a.items.length),
     );
     for (let index = 0; index < maxAlternatives && !budgetReached; index++) {
-      for (const { entry, items } of alternatives) {
-        if (index >= items.length) continue;
-        tryItem(assignment, entry, items[index]);
+      const round = alternatives
+        .filter(({ items }) => index < items.length)
+        .map(({ entry, items }) => ({
+          entry,
+          item: items[index],
+          benefit: benefitChange(
+            entry,
+            items[index],
+            assignment.has(entry.id)
+              ? assignment.get(entry.id)
+              : entry.combatant.item,
+          ),
+        }))
+        .sort((a, b) => compareCosts(b.benefit, a.benefit));
+      for (const { entry, item } of round) {
+        tryItem(assignment, entry, item);
         if (budgetReached) break;
       }
     }
@@ -442,7 +491,9 @@ export function rankLoadoutItemChoices(
     ...(input.futureDefenderRoster ?? []),
   ];
   const defenderMoves = scoringDefenders.flatMap(entryMoves);
+  const keepItem = statusBerryFilter(input);
   const choices = new Map<string, readonly (string | undefined)[]>();
+  const benefits = new Map<string, ReadonlyMap<string, ItemBenefit>>();
 
   for (const entry of input.attackerRoster) {
     const moves = entryMoves(entry);
@@ -458,7 +509,7 @@ export function rankLoadoutItemChoices(
         ...input.attackerRoster.map((partyEntry) => partyEntry.combatant.item),
         undefined,
       ]),
-    ];
+    ].filter((item) => keepItem(entry, item));
     const costs = items.map((item) => {
       let lowestHp: number | undefined;
       let cost: CandidateCost = [0, 0, 0, 0, 0, 0, 0];
@@ -505,6 +556,25 @@ export function rankLoadoutItemChoices(
       entry.id,
       rankedCosts.map(({ item }) => item),
     );
+    const currentCost = costs.find(
+      ({ item }) => item === entry.combatant.item,
+    )?.cost;
+    if (currentCost) {
+      benefits.set(
+        entry.id,
+        new Map(
+          costs.map(({ item, cost }) => [
+            toID(item ?? ''),
+            [
+              currentCost[0] - cost[0],
+              currentCost[1] - cost[1],
+              currentCost[5] - cost[5],
+              currentCost[4] - cost[4],
+            ] satisfies ItemBenefit,
+          ]),
+        ),
+      );
+    }
     rankedCosts.forEach(({ item, traceCost, lowestHp }, rank) => {
       recordDecision(
         trace,
@@ -517,5 +587,6 @@ export function rankLoadoutItemChoices(
       );
     });
   }
+  itemBenefits.set(choices, benefits);
   return choices;
 }

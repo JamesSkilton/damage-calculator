@@ -283,19 +283,22 @@ export function rankDefenderMoves(
   );
   if (moves.length === 0) return [];
   if (input.useRunAndBunAi) {
-    const prediction = predictAiGraph({
-      generation: input.generation,
-      ai: input.ai,
-      player: input.player,
-      field: input.field,
-      aiHp: input.ai.currentHp,
-      playerHp: input.player.currentHp,
-      aiMoves: moves.map((move) => move.name),
-      playerMoves: input.playerMoves.map((move) => move.name),
-      firstTurnOut: input.firstTurnOut,
-      aiBerryEaten: input.berry,
-      useCombatantTypes: input.useCurrentTypes,
-    });
+    const prediction = predictAiGraph(
+      {
+        generation: input.generation,
+        ai: input.ai,
+        player: input.player,
+        field: input.field,
+        aiHp: input.ai.currentHp,
+        playerHp: input.player.currentHp,
+        aiMoves: moves.map((move) => move.name),
+        playerMoves: input.playerMoves.map((move) => move.name),
+        firstTurnOut: input.firstTurnOut,
+        aiBerryEaten: input.berry,
+        useCombatantTypes: input.useCurrentTypes,
+      },
+      { cacheDamageBreakdowns: true },
+    );
     const ranked = prediction.moves.flatMap((predictionMove) => {
       const move = moves.find(
         (candidate) => candidate.name === predictionMove.name,

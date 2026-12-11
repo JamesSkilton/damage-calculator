@@ -86,19 +86,28 @@ describe('move power overrides', () => {
       actions: [{ id: 'hit', actor: 'attacker', type: 'move', move }],
     });
     expect(step.damage).toEqual({ min: 52, max: 64 });
-    const prediction = (battleField: typeof field | typeof standardField) =>
-      predictAiGraph({
-        generation: 9,
-        ai: attacker,
-        player: defender,
-        field: battleField,
-        aiHp: 47,
-        playerHp: 49,
-        aiMoves: ['Mega Drain', 'Fake Out'],
-        playerMoves: ['Tackle'],
-        firstTurnOut: true,
-      });
+    const prediction = (
+      battleField: typeof field | typeof standardField,
+      cacheDamageBreakdowns = false,
+    ) =>
+      predictAiGraph(
+        {
+          generation: 9,
+          ai: attacker,
+          player: defender,
+          field: battleField,
+          aiHp: 47,
+          playerHp: 49,
+          aiMoves: ['Mega Drain', 'Fake Out'],
+          playerMoves: ['Tackle'],
+          firstTurnOut: true,
+        },
+        { cacheDamageBreakdowns },
+      );
     expect(prediction(field)).not.toEqual(prediction(standardField));
+    expect(prediction(standardField, true)).toEqual(prediction(standardField));
+    expect(prediction(field, true)).toEqual(prediction(field));
+    expect(prediction(standardField, true)).toEqual(prediction(standardField));
     expect(calc(standardField).details?.possibleDamage).toEqual([36, 40, 48]);
   });
 });
