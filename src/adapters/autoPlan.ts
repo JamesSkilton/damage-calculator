@@ -27,7 +27,10 @@ export type {
   FullAutoPlanInput,
 } from './autoPlan/autoPlan.types';
 
-export { buildFullAutoPlan } from './autoPlan/autoPlanWholeBattle';
+export {
+  buildFullAutoPlan,
+  buildFullAutoPlanParallel,
+} from './autoPlan/autoPlanWholeBattle';
 
 export function buildAutoPlan(input: AutoPlanInput): AutoPlanResult {
   const requested = input.safety ?? 'any';
