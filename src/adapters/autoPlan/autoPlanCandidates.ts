@@ -30,9 +30,16 @@ export interface Candidate {
 
 export interface MatchupAnalysis extends AutoPlanMatchupEstimate {
   maxDamage: number;
+  minDamage: number;
   opponentDamage: number;
+  estimateMovesFirst: boolean;
   attackerMaxHp: number;
   defenderMaxHp: number;
+  quickCounter?: {
+    turns: number;
+    requiredHp: number;
+    defenderHp: number;
+  };
 }
 
 export type CandidateCost = readonly [
@@ -48,6 +55,7 @@ export type CandidateCost = readonly [
 export type BattleCost = readonly [
   fainted: number,
   faintProbability: number,
+  counterQualityLoss: number,
   answerSetLoss: number,
   resources: number,
   weightedHpLost: number,

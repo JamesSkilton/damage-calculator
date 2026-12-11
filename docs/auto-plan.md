@@ -22,11 +22,14 @@ held-item slot means no item, not an unknown item.
 ## Search in brief
 
 1. **Estimate matchups.** For every player/opponent pair, the planner estimates
-   the best damaging move, turns to KO, move order and safety against selected
-   opponent responses. These quick estimates form each opponent's "answer set"
+   damaging moves using minimum damage rolls, move order and maximum incoming
+   damage. One- and two-turn counter candidates are checked against selected
+   responses with the battle simulator, including residual effects. These
+   estimates form each opponent's "answer set"
    of Pokémon that appear able to defeat it safely. The opponent with the
    fewest answers is treated as the boss; ties prefer the later roster entry.
-   These estimates are heuristics, not complete battle simulations.
+   Longer matchups and switch-in damage are estimates, not complete battle
+   simulations. The full search simulates switches and continuations separately.
 2. **Choose and expand battle states.** The whole-battle search considers leads,
    staying in, switching and matchup continuations, carrying simulated HP,
    status, items, boosts and field state forward. A voluntary switch takes a
@@ -42,7 +45,9 @@ held-item slot means no item, not an unknown item.
 4. **Keep promising alternatives.** The whole-battle beam retains a limited
    number of distinct states. Its lexicographic cost prioritizes fewer party
    faints, then estimated faint probability rounded to the nearest percentage
-   point, lost future answers, consumed items, weighted HP loss and turns.
+   point, lost counter quality, lost future answers, consumed items, weighted
+   HP loss and turns. Fast one-hit counters rank above slower one-hit and
+   two-hit counters; longer estimated answers rank lower.
    HP loss is weighted by a Pokémon's usefulness against remaining opponents.
    Wider searches also use an optimistic remaining-turn heuristic and retain
    some diversity between leads and active matchups. Completed wins are
@@ -52,7 +57,38 @@ held-item slot means no item, not an unknown item.
    and held-item stock when inventory is supplied. Without a bag it uses a
    generic shortlist and treats stock as unlimited. Item optimization is
    bounded and may use the next trainer's roster as lookahead. Bag items are
-   not used as mid-battle healing.
+   not used as mid-battle healing. A conservative status pre-scan excludes
+   unnecessary status-curing berries from new assignments when the relevant
+   sources are known, while keeping existing items and uncertain cases.
+
+The following is a simplified view; conditional continuations can recursively
+run another whole-battle search, and complete candidates may be reported while
+the search continues.
+
+```mermaid
+flowchart TD
+    A["Start auto planner"] --> B["Choose safety tier and search width"]
+    B --> X{"Item search at requested width?"}
+    X -- Yes --> R["Rank items using isolated matchups"]
+    R --> C["Estimate Pokémon matchups"]
+    X -- No --> C
+    C --> D["Choose leads and battle states"]
+    D --> E["Search possible moves and switches"]
+    E --> F["Predict opponent responses"]
+    F --> G["Simulate turns and record battle state"]
+    G --> H{"Responses need different plans?"}
+    H -- Yes --> I["Search conditional continuations"]
+    I --> J["Keep promising battle states"]
+    H -- No --> J
+    J --> K{"More states to explore?"}
+    K -- Yes --> E
+    K -- No --> L{"More item assignments to try?"}
+    L -- Yes --> M["Choose another item assignment"]
+    M --> C
+    L -- No --> N{"More widths or fallback tier needed?"}
+    N -- Yes --> B
+    N -- No --> O["Return best plan found"]
+```
 
 The tactical ranking is separate from the whole-battle cost: it favors a KO,
 then lower estimated faint probability, fewer consumed resources, more
@@ -80,6 +116,14 @@ necessarily strictly better or faster.
 After the move-type booster trials, some item trials equip the same available
 item on multiple empty slots, with healing items tried first; the rest explore individual assignments and their
 combinations. These limits do not cover every possible loadout.
+
+Individual trials use the existing isolated matchup simulations to prioritize
+changes that improve completed matchups, estimated faint risk, turns or HP
+relative to the current assignment. This can surface useful type boosters,
+Choice items and healing or status berries earlier without excluding other
+items. These estimates are not a substitute for the whole-battle search:
+different trial ordering can change which combinations are reached before the
+budget, and isolated scores can miss useful interactions between items.
 
 ## Risk and opponent behavior
 
@@ -129,7 +173,10 @@ Incomplete whole-battle results report the remaining opponent IDs and do not
 claim an achieved safety tier.
 
 The UI searches in a worker and refuses to apply a result if the battle or plan
-changed during the search. To send a reproducible case, open **Share plan
+changed during the search. When a complete candidate is found, the UI can show
+it as a provisional plan while the search continues. It is not applied until
+the search finishes, and its displayed safety tier may be less strict than the
+requested tier. To send a reproducible case, open **Share plan
 summary**, optionally select **Include full search trace and conditional
 responses**, then select **Generate summary** and **Copy summary**. The summary
 includes the current battle and plan alongside the last auto-plan attempt; run
@@ -162,6 +209,113 @@ the planner and regenerate the summary after changes so the two are comparable.
    tests and `npm test -- src` for source changes. The full `npm test` also
    includes server integration tests that require SQL Server; skipped tests
    do not validate those integrations.
+
+For a repeatable reduced Camper Gavi benchmark, run
+`npx tsx --tsconfig tsconfig.app.json scripts\benchmark-auto-plan.ts 3`.
+It reports each run's elapsed time, time to the first complete candidate,
+search outcome, item changes and process memory. This is a reduced fixture, not
+the Battle Girl Laura case; record the revision and worktree state separately.
+To benchmark a saved plan summary instead, pass its path after the number of
+runs, for example `npx tsx --tsconfig tsconfig.app.json scripts\benchmark-auto-plan.ts 1 sum1.txt`.
+Add `first` after the path to benchmark only a width-1, 750-node search without
+item optimization; this is not a full planner run.
+Use `npx tsx --tsconfig tsconfig.app.json scripts\benchmark-auto-plan.ts 5 item-order`
+for a small synthetic case where the useful Silk Scarf recipient comes after
+eight weaker candidates. The last candidate time is when the last improved
+complete plan was reported, not necessarily when an optimal plan was found.
+
+On 2026-12-07, Node 22.14.0 on a Ryzen 7 9700X ran this reduced case three
+times. At revision `7449a36` (with an unrelated `docs/note.md` edit), the runs
+took 43.003, 42.296 and 43.240 seconds. With the uncommitted incremental
+simulation and provisional-plan changes, they took 33.777, 33.637 and 34.116
+seconds; the first complete candidate appeared after 4.398, 4.456 and 4.731
+seconds. Every run reported the same six-turn win and Silk Scarf assignment.
+These Node timings include a cold first run and warm subsequent runs; browser
+worker messaging was not benchmarked.
+
+The supplied Battle Girl Laura diagnostic provides a larger workload. On the
+same machine, its first width-1, 750-node search (without item optimization)
+had these three-run medians in the uncommitted worktree:
+
+| Change | Median | Improvement from preceding stage |
+| --- | ---: | ---: |
+| Before AI optimizations | 32.220 s | — |
+| Reuse opponent responses within a tactical state | 29.212 s | 9.3% |
+| Cache move categories by generation | 25.768 s | 11.8% |
+| Reuse cached AI damage calculations in the planner | 18.993 s | 26.3% |
+
+This last stage was 41.1% faster than the first measurement. Its three runs
+produced the same 823-entry trace and semantic hash as the preceding stage.
+Sampled process RSS was roughly 350 MiB versus 323 MiB before that stage; this
+is not peak memory. These timings do not measure the full search, browser
+worker overhead or item optimization.
+
+### Laura CPU profile
+
+One CPU profile of the same limited first search took 19.099 seconds elapsed.
+The largest sampled self-times were:
+
+| Hotspot | Sampled CPU self-time | Work |
+| --- | ---: | --- |
+| Battle simulation runner | ~5.1 s | Replay actions and resolve battle steps |
+| `snapshotBattlePlanStep` | ~3.5 s | Record HP, status, items and other state |
+| Run & Bun AI graph | ~2.3 s | Predict opponent move choices |
+| `partId` in the damage cache | ~1.4 s | Create keys for reusable calculations |
+
+These are sampled self-times from one bounded search, not a breakdown of the
+full Laura run. They do not measure item optimization, browser worker
+messaging, or the inclusive time spent by whole functions and their callees.
+
+The supplied completed Laura log requested `no-death` but reported a
+`guaranteed-ko` at the less strict `any` tier, after reaching the item-search
+budget. It is not a no-death plan and does not establish that no safe plan
+exists. One full replay with the above changes took 434.674 seconds, with its
+first complete provisional candidate at 306.061 seconds. It reported the same
+outcome, safety tier, nine turns and trace count as the supplied log. Its
+sampled RSS at completion was approximately 403 MiB. There is no comparable
+full-run baseline timing, so this does not establish an end-to-end speedup.
+
+On 2026-12-08, a scoped cache for unchanged pre-battle matchup estimates was
+tried and removed: it did not demonstrate a meaningful end-to-end gain. In
+isolated three-run comparisons on the reduced full search, median runtime was
+18.570 seconds without the cache and 18.469 seconds with it, with identical
+semantic hashes. One full Laura run with the cache took 459.183 seconds and
+matched the earlier replay's semantic hash; the runs were on different days,
+so their timings are not a controlled comparison.
+
+To isolate the potential saving, 27 synthetic Laura item assignments were
+passed through matchup preparation alone. Median preparation time fell from
+222 ms to 25 ms with the cache; output hashes matched. These are not the
+planner's exact item trials, but show why even a large percentage improvement
+in this part has little effect on a multi-minute search. Continuation searches
+were excluded from the experiment.
+
+On the same Laura first-search benchmark, a further tactical-response cache,
+an incremental whole-battle simulator and a snapshot-allocation change were
+also tested separately and removed. The three-run median before these trials
+was 19.492 seconds; their medians were 19.470, 19.259 and 19.603 seconds
+respectively, with identical semantic hashes. None showed a reliable
+meaningful improvement in this limited workload. A CPU profile identified
+repeated battle replay and snapshot generation as substantial costs, but
+reusing arbitrary branching states would require preserving all mutable battle
+state and its history, including item, trap and safety information.
+
+For the synthetic `item-order` case, five runs with the original type-booster
+trial order found the improved one-turn plan after a median 85 ms; with the new
+order, the median was 27 ms. Both returned the same outcome, safety tier, turn
+count and item assignment. This is a deliberately small example, not a Laura
+timing or evidence of a general speedup. In three reduced Camper Gavi full
+searches, median completion was 16.194 seconds before and 16.013 seconds after;
+that difference is too small to establish a reliable completion-time gain.
+The reduced case returned the same outcome, tier, turns and item assignment;
+its full trace hash changed because trial ordering changed.
+
+One full Laura replay with the new ordering took 470.783 seconds. Its first
+complete candidate appeared after 348.093 seconds and its last improved
+candidate after 410.320 seconds. It returned a nine-turn `any`-tier win with
+no item changes, reached the item-search budget and did not find a no-death
+plan. The earlier baseline was a single run on a different day; these numbers
+do not establish a full-search speedup or identical action sequences.
 
 ## Code map
 

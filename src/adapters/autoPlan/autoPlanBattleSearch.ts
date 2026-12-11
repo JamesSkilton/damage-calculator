@@ -277,7 +277,7 @@ export function buildFullAutoPlanAtSafety(
     answerSets,
     bossOpponent,
     answerSetsOutput,
-  } = analyzeMatchups(matchupInput, decisionTrace, Boolean(preview));
+  } = analyzeMatchups(matchupInput, decisionTrace, Boolean(preview), preview);
   const leadCosts =
     beamWidth === 1 && !history.length
       ? leadCandidates.map((entry) => {
@@ -909,31 +909,6 @@ export function buildFullAutoPlanAtSafety(
       let conditionalVictory = false;
       for (const entry of attackers) {
         const switching = entry.id !== state.attackerId;
-        if (switching && !history.length) {
-          const safeSwitchIns = safeAnswersForState(state.defenderId, state);
-          const matchup = matchupAnalyses.get(
-            `${entry.id}\u0000${state.defenderId}`,
-          );
-          const rejectionReason =
-            safeSwitchIns.length > 0 && !safeSwitchIns.includes(entry.id)
-              ? 'Pruned because a safe answer is available and this switch-in is not one.'
-              : safeSwitchIns.length === 0 &&
-                  (!matchup || matchup.turnsToKo === null)
-                ? 'Pruned because this Pokémon cannot make progress and no safe answer is available.'
-                : undefined;
-          if (rejectionReason) {
-            recordDecision(
-              decisionTrace,
-              `matchup against ${defenderEntry.label}`,
-              `${entry.label} (${entry.id}) (switch)`,
-              1_000_000,
-              state.hp.get(entry.id) ?? entry.combatant.currentHp,
-              'rejected',
-              rejectionReason,
-            );
-            continue;
-          }
-        }
         let trial = state;
         let rejectionReason: string | undefined;
         let switchResponsePlan: AutoPlanConditionalPlan | undefined;

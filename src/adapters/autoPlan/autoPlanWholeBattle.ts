@@ -20,6 +20,7 @@ import {
   fullPlanLoadoutBudgetReached,
   fullPlanSearchCosts,
 } from './autoPlanResultMetadata';
+import { appendDecisionTrace } from './autoPlanTrace';
 
 function comparePlanSearchResults(
   a: AutoPlanResult,
@@ -57,6 +58,7 @@ function wideningBeamWidths(requested: number): number[] {
 export function buildFullAutoPlan(
   input: FullAutoPlanInput,
   onProgress?: (progress: AutoPlanProgress) => void,
+  onCandidate?: (plan: AutoPlanResult) => void,
 ): AutoPlanResult {
   const requested = input.safety ?? 'any';
   const requestedTiers: AutoPlanSafety[] =
@@ -92,6 +94,17 @@ export function buildFullAutoPlan(
   const attemptedTrace: AutoPlanDecisionTraceEntry[] = [];
   for (const [tierIndex, tier] of tiers.entries()) {
     let bestForTier: AutoPlanResult | undefined;
+    let bestReported: AutoPlanResult | undefined;
+    const reportCandidate = (plan: AutoPlanResult) => {
+      if (
+        !onCandidate ||
+        plan.outcome === 'no-ko' ||
+        (bestReported && comparePlanSearchResults(plan, bestReported) >= 0)
+      )
+        return;
+      bestReported = plan;
+      onCandidate(plan);
+    };
     for (const width of beamWidths) {
       const planInput = { ...input, safety: tier, beamWidth: width };
       const nodeBudget = Math.max(
@@ -117,6 +130,7 @@ export function buildFullAutoPlan(
               reportStage,
               completeCheck,
               minimumNodeBudget,
+              reportCandidate,
             )
           : buildFullAutoPlanAtSafety(
               planInput,
@@ -125,6 +139,7 @@ export function buildFullAutoPlan(
               new Map(),
               reportStage,
             );
+      reportCandidate(plan);
       if (width === requestedWidth) {
         skipped +=
           1 +
@@ -135,7 +150,7 @@ export function buildFullAutoPlan(
       }
       reportStage('search checks settled');
       last = plan;
-      attemptedTrace.push(...(plan.decisionTrace ?? []));
+      appendDecisionTrace(attemptedTrace, plan.decisionTrace);
       if (!bestForTier || comparePlanSearchResults(plan, bestForTier) < 0) {
         bestForTier = plan;
       }

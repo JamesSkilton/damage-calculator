@@ -9,7 +9,9 @@ const analysis = (attackerMaxHp: number): MatchupAnalysis => ({
   safe: true,
   playerMovesFirst: false,
   maxDamage: 20,
+  minDamage: 20,
   opponentDamage: 15,
+  estimateMovesFirst: false,
   attackerMaxHp,
   defenderMaxHp: 60,
 });
@@ -22,6 +24,7 @@ describe('safeAnswersFor', () => {
       defenderRoster: [{ id: 'boss', combatant: { currentHp: 0 } }],
     } as unknown as FullAutoPlanInput;
     const state = {
+      attackerId: 'fresh',
       hp: new Map([
         ['worn', 30],
         ['fresh', 56],

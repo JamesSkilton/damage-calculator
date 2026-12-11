@@ -10,7 +10,7 @@ import { createHpRange, signed } from './battlePlanShared';
 
 interface BerryContext {
   generation: BattlePlanInput['generation'];
-  getField: () => BattlePlanInput['field'];
+  currentField: BattlePlanInput['field'];
   hpById: Map<string, BattlePlanHpRange>;
   maxHpById: Map<string, number>;
   statusById: Map<string, BattleStatusName | undefined>;
@@ -31,24 +31,24 @@ interface BerryContext {
   ) => void;
 }
 
-export function createBattlePlanBerryEffects({
-  generation,
-  getField,
-  hpById,
-  maxHpById,
-  statusById,
-  toxicCounterById,
-  unconsumedHp,
-  maybeConsumedItems,
-  stepEvents,
-  stepHealing,
-  getHp,
-  heldItem,
-  isBerry,
-  canEat,
-  markConsumed,
-  boostStat,
-}: BerryContext) {
+export function createBattlePlanBerryEffects(context: BerryContext) {
+  const {
+    generation,
+    hpById,
+    maxHpById,
+    statusById,
+    toxicCounterById,
+    unconsumedHp,
+    maybeConsumedItems,
+    stepEvents,
+    stepHealing,
+    getHp,
+    heldItem,
+    isBerry,
+    canEat,
+    markConsumed,
+    boostStat,
+  } = context;
   const recordCheekPouch = (
     entry: BattlePlanRosterEntry,
     certain: boolean,
@@ -177,7 +177,8 @@ export function createBattlePlanBerryEffects({
     if (!item || !berry || maxHp <= 0 || hp.max <= 0) return 0;
     if (
       item === 'Berry Juice'
-        ? entry.combatant.ability === 'Klutz' || getField().isMagicRoom
+        ? entry.combatant.ability === 'Klutz' ||
+          context.currentField.isMagicRoom
         : !canEat(entry)
     )
       return 0;

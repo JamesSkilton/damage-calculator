@@ -41,7 +41,10 @@ import type {
   AutoPlanResult as GreedyAutoPlanResult,
   FullAutoPlanInput as GreedyFullAutoPlanInput,
 } from 'adapters/autoPlanGreedy';
-import type { AutoPlanWorkerMessage } from './autoPlanWorkerMessages';
+import type {
+  AutoPlanProvisionalPlan,
+  AutoPlanWorkerMessage,
+} from './autoPlanWorkerMessages';
 import type { AutoPlanGreedyWorkerMessage } from './autoPlanGreedyWorkerMessages';
 import { formatPlanDiagnostic, type AutoPlanAttempt } from './planDiagnostic';
 import type {
@@ -377,6 +380,10 @@ export default function BattlePlanner({
   const [autoPlanProgress, setAutoPlanProgress] = useState<
     AutoPlanProgress & { finished: boolean }
   >();
+  const [provisionalPlan, setProvisionalPlan] = useState<{
+    planKey: string;
+    plan: AutoPlanProvisionalPlan;
+  }>();
   const [greedyComparison, setGreedyComparison] = useState<{
     planKey: string;
     plan: GreedyAutoPlanResult;
@@ -856,6 +863,7 @@ export default function BattlePlanner({
     setCopyDiagnosticStatus('');
     setLastAutoPlanAttempt(attempt);
     setAutoPlanSummary(undefined);
+    setProvisionalPlan(undefined);
     setAutoPlanProgress({
       message: 'Starting planner...',
       completed: 0,
@@ -875,8 +883,15 @@ export default function BattlePlanner({
           setAutoPlanProgress({ ...event.data.progress, finished: false });
           return;
         }
+        if (event.data.type === 'candidate') {
+          if (latestPlanKey.current === planKey) {
+            setProvisionalPlan({ planKey, plan: event.data.plan });
+          }
+          return;
+        }
         worker.terminate();
         autoPlanWorker.current = null;
+        setProvisionalPlan(undefined);
         setDiagnosticText('');
         setCopyDiagnosticStatus('');
         if (event.data.type === 'error') {
@@ -920,6 +935,7 @@ export default function BattlePlanner({
         if (autoPlanWorker.current !== worker) return;
         worker.terminate();
         autoPlanWorker.current = null;
+        setProvisionalPlan(undefined);
         setDiagnosticText('');
         setAutoPlanProgress(undefined);
         setLastAutoPlanAttempt({
@@ -936,6 +952,7 @@ export default function BattlePlanner({
         if (autoPlanWorker.current !== worker) return;
         worker.terminate();
         autoPlanWorker.current = null;
+        setProvisionalPlan(undefined);
         setDiagnosticText('');
         setAutoPlanProgress(undefined);
         setLastAutoPlanAttempt({
@@ -952,6 +969,7 @@ export default function BattlePlanner({
     } catch (error) {
       autoPlanWorker.current?.terminate();
       autoPlanWorker.current = null;
+      setProvisionalPlan(undefined);
       setDiagnosticText('');
       setAutoPlanProgress(undefined);
       setLastAutoPlanAttempt({
@@ -1012,9 +1030,7 @@ export default function BattlePlanner({
           message,
         });
       };
-      worker.onmessage = (
-        event: MessageEvent<AutoPlanGreedyWorkerMessage>,
-      ) => {
+      worker.onmessage = (event: MessageEvent<AutoPlanGreedyWorkerMessage>) => {
         if (greedyAutoPlanWorker.current !== worker) return;
         worker.terminate();
         greedyAutoPlanWorker.current = null;
@@ -1881,7 +1897,9 @@ export default function BattlePlanner({
               className="btn btn-outline-primary"
               onClick={() => runFullAutoPlan(true)}
               disabled={
-                autoPlanRunning || greedyComparisonRunning || actions.length === 0
+                autoPlanRunning ||
+                greedyComparisonRunning ||
+                actions.length === 0
               }
             >
               Plan from here
@@ -1994,6 +2012,7 @@ export default function BattlePlanner({
                 onClick={() => {
                   autoPlanWorker.current?.terminate();
                   autoPlanWorker.current = null;
+                  setProvisionalPlan(undefined);
                   setAutoPlanProgress(undefined);
                   setLastAutoPlanAttempt((attempt) =>
                     attempt
@@ -2048,6 +2067,48 @@ export default function BattlePlanner({
             {autoPlanRunning &&
               'Checks vary in duration. Changes to the battle or plan require a new search.'}
           </p>
+          {autoPlanRunning && provisionalPlan?.planKey === planKey && (
+            <details>
+              <summary>Provisional plan (search still running)</summary>
+              <p className="small mb-1">
+                Safety:{' '}
+                {provisionalPlan.plan.safetyTierAchieved === 'crit-safe'
+                  ? 'No deaths, even on crits'
+                  : provisionalPlan.plan.safetyTierAchieved === 'no-death'
+                    ? 'No deaths on any roll'
+                    : 'Allow risk'}
+                . This plan has not been applied and may improve.
+              </p>
+              {provisionalPlan.plan.startingAttackerId && (
+                <p className="small mb-1">
+                  Lead:{' '}
+                  {attackerRoster.find(
+                    (entry) =>
+                      entry.id === provisionalPlan.plan.startingAttackerId,
+                  )?.label ?? provisionalPlan.plan.startingAttackerId}
+                </p>
+              )}
+              {Object.entries(provisionalPlan.plan.itemChanges).map(
+                ([id, item]) => (
+                  <p className="small mb-1" key={id}>
+                    {attackerRoster.find((entry) => entry.id === id)?.label ??
+                      id}
+                    : {item ?? 'no item'}
+                  </p>
+                ),
+              )}
+              <ol className="small mb-0 ps-3">
+                {provisionalPlan.plan.actions.map((action) => (
+                  <li key={action.id}>{describeConditionalAction(action)}</li>
+                ))}
+              </ol>
+              {provisionalPlan.plan.conditionalPlan && (
+                <ConditionalPlanView
+                  plan={provisionalPlan.plan.conditionalPlan}
+                />
+              )}
+            </details>
+          )}
         </div>
       )}
 
@@ -2212,10 +2273,7 @@ export default function BattlePlanner({
 
       {(greedyComparisonStatus?.planKey === planKey ||
         greedyComparison?.planKey === planKey) && (
-        <section
-          className="mb-3"
-          aria-labelledby="auto-plan-comparison-title"
-        >
+        <section className="mb-3" aria-labelledby="auto-plan-comparison-title">
           <h3 id="auto-plan-comparison-title" className="h6">
             Side-by-side auto-plan comparison
           </h3>
@@ -2271,8 +2329,7 @@ export default function BattlePlanner({
                       {' · '}Lead:{' '}
                       {attackerRosterWithItems.find(
                         (entry) =>
-                          entry.id ===
-                          greedyComparison.plan.startingAttackerId,
+                          entry.id === greedyComparison.plan.startingAttackerId,
                       )?.label ?? greedyComparison.plan.startingAttackerId}
                     </>
                   )}

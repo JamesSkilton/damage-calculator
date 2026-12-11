@@ -6,7 +6,7 @@ import type {
 } from 'domain/battlePlan';
 import type { BattleCombatant } from 'domain/index';
 import type { BattleStatBoosts } from 'domain/shared';
-import { buildBattlePlanResults } from '../battlePlan';
+import { createBattlePlanResultSimulator } from '../battlePlan/battlePlanSimulation';
 import { getMovePriority } from '../movePriority';
 import { inflictsConfusion } from '../moveStatus';
 import type {
@@ -54,6 +54,7 @@ export function searchWithItem(
   statusMoves: readonly BattlePlanMove[],
   trace?: AutoPlanDecisionTraceEntry[],
   topK = 1,
+  maxTurns = MAX_TURNS,
 ): Candidate[] {
   const { generation, field } = input;
   const attackerRoster = input.attackerRoster.map((entry) =>
@@ -80,25 +81,27 @@ export function searchWithItem(
   );
 
   const history = input.simulationHistory;
-  const historyResults = history ? buildBattlePlanResults(history) : [];
+  const simulateIncrementally = createBattlePlanResultSimulator(
+    history ?? {
+      generation,
+      attacker,
+      defender: input.defender,
+      field,
+      actions: [],
+      attackerRoster,
+      defenderRoster: input.defenderRoster,
+      attackerRosterId: input.attackerRosterId,
+      defenderRosterId: input.defenderRosterId,
+      initialPartyState: input.initialPartyState,
+    },
+  );
+  const historyResults = history ? simulateIncrementally(history.actions) : [];
   const simulate = (actions: BattlePlanAction[]) =>
     history
-      ? buildBattlePlanResults({
-          ...history,
-          actions: [...history.actions, ...actions],
-        }).slice(history.actions.length)
-      : buildBattlePlanResults({
-          generation,
-          attacker,
-          defender: input.defender,
-          field,
-          actions,
-          attackerRoster,
-          defenderRoster: input.defenderRoster,
-          attackerRosterId: input.attackerRosterId,
-          defenderRosterId: input.defenderRosterId,
-          initialPartyState: input.initialPartyState,
-        });
+      ? simulateIncrementally([...history.actions, ...actions]).slice(
+          history.actions.length,
+        )
+      : simulateIncrementally(actions);
 
   const live = (
     entry: BattlePlanRosterEntry,
@@ -433,13 +436,15 @@ export function searchWithItem(
     };
     const chips: Candidate[] = [];
     if (input.allowChip) {
+      let initialResponses: BattlePlanMove[] | undefined;
       for (const move of orderedDamagingMoves) {
         if (
           (initialLine.lockedMove && move.name !== initialLine.lockedMove) ||
           (move.name === 'Fake Out' && input.attackerFirstTurnOut === false)
         )
           continue;
-        const responses = chooseDefenderMoves(initialLine);
+        const responses = (initialResponses ??=
+          chooseDefenderMoves(initialLine));
         const branches: { opponentMove: string; line: Line }[] = [];
         for (const response of responses.length ? responses : [undefined]) {
           const result = playTurnAgainstMove(initialLine, move, response?.name);
@@ -506,7 +511,7 @@ export function searchWithItem(
           terminalLines: readonly Line[];
         }
       | undefined => {
-      if (turn > MAX_TURNS || policyNodes++ >= MAX_ZERO_RISK_POLICY_NODES) {
+      if (turn > maxTurns || policyNodes++ >= MAX_ZERO_RISK_POLICY_NODES) {
         return undefined;
       }
       const options: {
@@ -522,7 +527,7 @@ export function searchWithItem(
                 line.actions.length === 0)),
         )
         .map((move) => ({ move }));
-      if (line.setupUsed === 0 && turn < MAX_TURNS) {
+      if (line.setupUsed === 0 && turn < maxTurns) {
         for (const move of usableSetup) {
           options.push({ move, setup: SETUP_MOVES[move.name] });
         }
@@ -530,8 +535,9 @@ export function searchWithItem(
       if (!locked && !line.statusUsed) {
         for (const move of statusMoves) options.push({ move, status: true });
       }
+      let rankedResponses: BattlePlanMove[] | undefined;
       for (const { move, setup, status } of options) {
-        const responses = chooseDefenderMoves(line);
+        const responses = (rankedResponses ??= chooseDefenderMoves(line));
         const considered = responses.length ? responses : [undefined];
         const branches: {
           opponentMove: string;
@@ -676,7 +682,7 @@ export function searchWithItem(
   const found: Candidate[] = [];
   const candidateTraces = new Map<Candidate, AutoPlanDecisionTraceEntry>();
 
-  for (let turn = 1; turn <= MAX_TURNS; turn++) {
+  for (let turn = 1; turn <= maxTurns; turn++) {
     const next: Line[] = [];
     for (const line of beam) {
       const options: {
@@ -692,7 +698,7 @@ export function searchWithItem(
                 line.actions.length === 0)),
         )
         .map((move) => ({ move }));
-      if (line.setupUsed === 0 && turn < MAX_TURNS) {
+      if (line.setupUsed === 0 && turn < maxTurns) {
         for (const move of usableSetup) {
           options.push({ move, setup: SETUP_MOVES[move.name] });
         }

@@ -15,6 +15,7 @@ import {
 } from 'ai/runAndBunAi';
 import { predictRunAndBunGraph, type GraphPrediction } from 'ai/runAndBunGraph';
 import { buildBattleCalcBreakdowns } from 'adapters/battleCalc';
+import { cachedBattleCalcBreakdowns } from 'adapters/battleCalcCache';
 
 export interface RunAndBunPredictionInput {
   generation: BattleGeneration;
@@ -34,13 +35,21 @@ export interface RunAndBunPredictionInput {
 }
 
 import { movePriorities } from 'adapters/movePriority';
+const categoryCache = new Map<
+  BattleGeneration,
+  ReadonlyMap<string, AiMoveCategory>
+>();
+
 function moveCategories(
   generation: BattleGeneration,
-): Map<string, AiMoveCategory> {
+): ReadonlyMap<string, AiMoveCategory> {
+  const cached = categoryCache.get(generation);
+  if (cached) return cached;
   const categories = new Map<string, AiMoveCategory>();
   for (const move of Generations.get(generation).moves) {
     categories.set(move.name, move.category ?? 'Status');
   }
+  categoryCache.set(generation, categories);
   return categories;
 }
 
@@ -178,6 +187,7 @@ export function chooseAiSwitchIn(
 
 function buildAiContext(
   input: RunAndBunPredictionInput,
+  cacheDamageBreakdowns: boolean,
 ): RunAndBunAiContext | undefined {
   const aiMoves = input.aiMoves.filter((name) => name.trim());
   if (aiMoves.length === 0) return undefined;
@@ -187,9 +197,12 @@ function buildAiContext(
   const categories = moveCategories(generation);
   const ai = { ...input.ai, currentHp: input.aiHp };
   const player = { ...input.player, currentHp: input.playerHp };
+  const calculateBreakdowns = cacheDamageBreakdowns
+    ? cachedBattleCalcBreakdowns
+    : buildBattleCalcBreakdowns;
 
   const aiBreakdowns = new Map(
-    buildBattleCalcBreakdowns({
+    calculateBreakdowns({
       generation,
       attacker: ai,
       defender: player,
@@ -199,7 +212,7 @@ function buildAiContext(
       defenderTypes: input.useCombatantTypes ? player.types : undefined,
     }).map((breakdown) => [aiMoves[breakdown.slotIndex], breakdown]),
   );
-  const playerBreakdowns = buildBattleCalcBreakdowns({
+  const playerBreakdowns = calculateBreakdowns({
     generation,
     attacker: player,
     defender: ai,
@@ -269,12 +282,19 @@ function buildAiContext(
 /** Exact graph probabilities for the current matchup, or an explanation when unavailable. */
 export function predictAiGraph(
   input: RunAndBunPredictionInput,
+  options?: {
+    /** Cached inputs must remain immutable for the lifetime of the cache. */
+    cacheDamageBreakdowns?: boolean;
+  },
 ): GraphPrediction {
   try {
     if (input.aiBerryEaten === 'maybe' && input.aiMoves.includes('Belch')) {
       return { moves: [], unsupported: ['Belch: Berry may have been eaten'] };
     }
-    const context = buildAiContext(input);
+    const context = buildAiContext(
+      input,
+      options?.cacheDamageBreakdowns ?? false,
+    );
     if (!context)
       return { moves: [], unsupported: ['battle context unavailable'] };
     if (input.field.gameType !== 'Singles') {
