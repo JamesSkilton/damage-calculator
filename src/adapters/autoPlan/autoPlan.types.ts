@@ -151,4 +151,62 @@ export interface AutoPlanDecisionTraceEntry {
   lowestSimulatedHp?: number;
   status: 'considered' | 'selected' | 'rejected';
   reason: string;
+  beamPruning?: AutoPlanBeamPruning;
+  leadSelection?: AutoPlanLeadSelection;
+}
+
+export interface AutoPlanLeadSelection {
+  safety: AutoPlanSafety;
+  itemChanges: Record<string, string | null>;
+  candidateId: string;
+  selectedId: string;
+  leadLocked: boolean;
+  candidateCost: readonly number[];
+  selectedCost: readonly number[];
+  reservePenalty: number;
+}
+
+export interface AutoPlanBeamState {
+  leadId: string;
+  attackerId: string;
+  defenderId: string;
+  won: boolean;
+  finished: boolean;
+  cost: {
+    partyFaints: number;
+    faintProbability: number;
+    uncoveredOpponents: number;
+    primaryQualityLoss: number;
+    missingBackups: number;
+    backupQualityLoss: number;
+    resourcesSpent: number;
+    weightedHpLost: number;
+    turns: number;
+  };
+  remainingTurnsHeuristic: number;
+  estimatedPartyIds: string[];
+  counterCoverage: {
+    defenderId: string;
+    primary?: { attackerId: string; quality: number };
+    backup?: { attackerId: string; quality: number };
+  }[];
+}
+
+export interface AutoPlanBeamPruning {
+  cause: 'duplicate' | 'previously-seen' | 'dominated' | 'beam-capacity';
+  safety: AutoPlanSafety;
+  width: number;
+  step: number;
+  itemChanges: Record<string, string | null>;
+  candidate: AutoPlanBeamState;
+  comparison?: AutoPlanBeamState;
+  capacity?: {
+    candidateRank: number;
+    retained: {
+      rank: number;
+      leadId: string;
+      attackerId: string;
+      defenderId: string;
+    }[];
+  };
 }

@@ -10,6 +10,70 @@ export interface AutoPlanAttempt {
   error?: string;
 }
 
+function summarizeBeamPruning(result: AutoPlanResult) {
+  const groups = new Map<
+    string,
+    {
+      count: number;
+      decision: string;
+      option: string;
+      example: NonNullable<
+        AutoPlanResult['decisionTrace']
+      >[number]['beamPruning'];
+    }
+  >();
+  for (const entry of result.decisionTrace ?? []) {
+    const beam = entry.beamPruning;
+    if (!beam) continue;
+    const key = JSON.stringify([
+      beam.safety,
+      beam.width,
+      beam.cause,
+      beam.candidate.leadId,
+      beam.candidate.attackerId,
+      beam.candidate.defenderId,
+      entry.option,
+    ]);
+    const group = groups.get(key);
+    if (group) group.count++;
+    else {
+      groups.set(key, {
+        count: 1,
+        decision: entry.decision,
+        option: entry.option,
+        example: beam,
+      });
+    }
+  }
+  return [...groups.values()];
+}
+
+function summarizeLeadSelection(result: AutoPlanResult) {
+  const groups = new Map<
+    string,
+    {
+      count: number;
+      example: NonNullable<
+        AutoPlanResult['decisionTrace']
+      >[number]['leadSelection'];
+    }
+  >();
+  for (const entry of result.decisionTrace ?? []) {
+    const selection = entry.leadSelection;
+    if (!selection) continue;
+    const key = JSON.stringify([
+      selection.safety,
+      selection.candidateId,
+      selection.selectedId,
+      selection.leadLocked,
+    ]);
+    const group = groups.get(key);
+    if (group) group.count++;
+    else groups.set(key, { count: 1, example: selection });
+  }
+  return [...groups.values()];
+}
+
 export function formatPlanDiagnostic({
   fightName,
   input,
@@ -61,6 +125,12 @@ export function formatPlanDiagnostic({
         ? {
             fightName: attempt.fightName,
             input: attempt.input,
+            rosterLabels: Object.fromEntries(
+              [
+                ...attempt.input.attackerRoster,
+                ...attempt.input.defenderRoster,
+              ].map((entry) => [entry.id, entry.label]),
+            ),
             status: attempt.status,
             error: attempt.error,
             result: result
@@ -74,6 +144,8 @@ export function formatPlanDiagnostic({
                   ),
                   decisionTraceCount: decisionTrace?.length ?? 0,
                   detailsIncluded: includeDetails,
+                  beamPruningSummary: summarizeBeamPruning(result),
+                  leadSelectionSummary: summarizeLeadSelection(result),
                   ...(includeDetails ? { decisionTrace, conditionalPlan } : {}),
                 }
               : undefined,

@@ -11,6 +11,8 @@ import type {
 } from './autoPlan.types';
 import { hpDistributionFromRange } from './autoPlanHp';
 
+export const MAX_PARTY_SIZE = 6;
+
 export interface BattleState {
   actions: BattlePlanAction[];
   results: BattlePlanStepResult[];
@@ -29,6 +31,20 @@ export interface BattleState {
   notes: string[];
   finished: boolean;
   conditionalPlan?: AutoPlanConditionalPlan;
+}
+
+export function usedBattlePartyIds(
+  state: BattleState,
+  carriedPartyIds: ReadonlySet<string>,
+): Set<string> {
+  const used = new Set(carriedPartyIds);
+  used.add(state.leadId);
+  for (const action of state.actions) {
+    if (action.actor !== 'attacker') continue;
+    if (action.type === 'switch') used.add(action.targetPokemonId);
+    if (action.type === 'move' && action.pokemonId) used.add(action.pokemonId);
+  }
+  return used;
 }
 
 export function advanceBattleState(

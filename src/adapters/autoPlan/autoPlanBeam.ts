@@ -6,10 +6,17 @@ import type {
 import { compareCosts } from './autoPlanCandidates';
 import type { BattleCost, MatchupAnalysis } from './autoPlanCandidates';
 import type {
+  AutoPlanBeamPruning,
+  AutoPlanBeamState,
   AutoPlanHpDistribution,
   FullAutoPlanInput,
 } from './autoPlan.types';
-import { aliveBattleRoster, type BattleState } from './autoPlanState';
+import {
+  aliveBattleRoster,
+  MAX_PARTY_SIZE,
+  usedBattlePartyIds,
+  type BattleState,
+} from './autoPlanState';
 import { expectedHpFromDistribution } from './autoPlanHp';
 import { counterQualityFor } from './autoPlanMatchups';
 
@@ -22,6 +29,7 @@ interface BattleStateRetainerOptions {
   matchupAnalyses: ReadonlyMap<string, MatchupAnalysis>;
   stateCost: (state: BattleState) => BattleCost;
   compareStates: (a: BattleState, b: BattleState) => number;
+  carriedPartyIds: ReadonlySet<string>;
 }
 
 interface BattleStateScorerOptions {
@@ -32,8 +40,15 @@ interface BattleStateScorerOptions {
   >;
   initialHpDistribution: ReadonlyMap<string, AutoPlanHpDistribution>;
   matchupAnalyses: ReadonlyMap<string, MatchupAnalysis>;
-  answerSets: ReadonlyMap<string, readonly string[]>;
   safeAnswersFor: (defenderId: string, state: BattleState) => readonly string[];
+  carriedPartyIds: ReadonlySet<string>;
+  allowPartyAdditions: boolean;
+}
+
+interface BattleStateRejection {
+  cause: AutoPlanBeamPruning['cause'];
+  comparison?: BattleState;
+  capacity?: AutoPlanBeamPruning['capacity'];
 }
 
 export function createBattleStateScorer({
@@ -41,20 +56,30 @@ export function createBattleStateScorer({
   input,
   initialHpDistribution,
   matchupAnalyses,
-  answerSets,
   safeAnswersFor,
+  carriedPartyIds,
+  allowPartyAdditions,
 }: BattleStateScorerOptions): {
   stateCost: (state: BattleState) => BattleCost;
   compareStates: (a: BattleState, b: BattleState) => number;
+  describeState: (state: BattleState) => AutoPlanBeamState;
 } {
-  const stateCost = (state: BattleState): BattleCost => {
+  const cache = new WeakMap<
+    BattleState,
+    {
+      cost: BattleCost;
+      estimatedPartyIds: string[];
+      counterCoverage: AutoPlanBeamState['counterCoverage'];
+    }
+  >();
+  const scoreState = (state: BattleState) => {
+    const cached = cache.get(state);
+    if (cached) return cached;
     const partyFaints = input.attackerRoster.reduce(
       (count, entry) => count + (state.fainted.has(entry.id) ? 1 : 0),
       0,
     );
     const remainingOpponents = aliveBattleRoster(input.defenderRoster, state);
-    let answerSetLoss = 0;
-    let counterQualityLoss = 0;
     let weightedHpLost = 0;
     const safeAnswers = new Map(
       remainingOpponents.map((entry) => [
@@ -62,39 +87,81 @@ export function createBattleStateScorer({
         safeAnswersFor(entry.id, state),
       ]),
     );
+    const qualities = new Map<string, number>();
     for (const defenderEntry of remainingOpponents) {
-      const initialCount = answerSets.get(defenderEntry.id)?.length ?? 0;
-      if (initialCount === 0) continue;
-      answerSetLoss += Math.max(
-        0,
-        initialCount - (safeAnswers.get(defenderEntry.id)?.length ?? 0),
-      );
-      for (const attackerEntry of input.attackerRoster) {
+      for (const attackerId of safeAnswers.get(defenderEntry.id) ?? []) {
         const analysis = matchupAnalyses.get(
-          `${attackerEntry.id}\u0000${defenderEntry.id}`,
+          `${attackerId}\u0000${defenderEntry.id}`,
         );
-        if (!analysis?.safe) continue;
-        const initialQuality = !analysis.quickCounter
-          ? 1
-          : analysis.quickCounter.turns === 1
-            ? analysis.playerMovesFirst
-              ? 5
-              : 4
-            : analysis.playerMovesFirst
-              ? 3
-              : 2;
-        counterQualityLoss +=
-          initialQuality -
-          counterQualityFor(
-            input,
-            analysis,
-            attackerEntry.id,
-            defenderEntry.id,
-            state,
-          );
+        if (!analysis) continue;
+        qualities.set(
+          `${attackerId}\u0000${defenderEntry.id}`,
+          Math.max(
+            1,
+            counterQualityFor(
+              input,
+              analysis,
+              attackerId,
+              defenderEntry.id,
+              state,
+            ),
+          ),
+        );
       }
     }
+    const coverageFor = (party: ReadonlySet<string>) => {
+      const coverage: AutoPlanBeamState['counterCoverage'] = [];
+      let uncoveredOpponents = 0;
+      let primaryQualityLoss = 0;
+      let missingBackups = 0;
+      let backupQualityLoss = 0;
+      for (const defender of remainingOpponents) {
+        const answers = [...party]
+          .map((attackerId) => ({
+            attackerId,
+            quality: qualities.get(`${attackerId}\u0000${defender.id}`) ?? 0,
+          }))
+          .filter((answer) => answer.quality > 0)
+          .sort((a, b) => b.quality - a.quality);
+        const [primary, backup] = answers;
+        if (primary) primaryQualityLoss += 5 - primary.quality;
+        else uncoveredOpponents++;
+        if (backup) backupQualityLoss += 5 - backup.quality;
+        else missingBackups++;
+        coverage.push({ defenderId: defender.id, primary, backup });
+      }
+      return {
+        coverage,
+        cost: [
+          uncoveredOpponents,
+          primaryQualityLoss,
+          missingBackups,
+          backupQualityLoss,
+        ] as const,
+      };
+    };
+    const party = usedBattlePartyIds(state, carriedPartyIds);
+    const candidates = allowPartyAdditions
+      ? input.attackerRoster.filter(
+          (entry) => !party.has(entry.id) && !state.fainted.has(entry.id),
+        )
+      : [];
+    while (party.size < MAX_PARTY_SIZE && candidates.length) {
+      let bestIndex = 0;
+      let bestCost: readonly number[] | undefined;
+      for (const [index, entry] of candidates.entries()) {
+        const candidateCost = coverageFor(new Set([...party, entry.id])).cost;
+        if (!bestCost || compareCosts(candidateCost, bestCost) < 0) {
+          bestCost = candidateCost;
+          bestIndex = index;
+        }
+      }
+      party.add(candidates.splice(bestIndex, 1)[0].id);
+    }
+    const { coverage: counterCoverage, cost: coverageCost } =
+      coverageFor(party);
     for (const entry of input.attackerRoster) {
+      if (!party.has(entry.id)) continue;
       const maxHp = Math.max(
         0,
         ...input.defenderRoster.map(
@@ -120,7 +187,9 @@ export function createBattleStateScorer({
           `${entry.id}\u0000${defenderEntry.id}`,
         );
         if (!analysis || analysis.maxDamage <= 0) continue;
-        const answers = safeAnswers.get(defenderEntry.id) ?? [];
+        const answers = (safeAnswers.get(defenderEntry.id) ?? []).filter((id) =>
+          party.has(id),
+        );
         usefulness += answers.includes(entry.id)
           ? 1 / Math.max(1, answers.length)
           : 0.1;
@@ -136,17 +205,20 @@ export function createBattleStateScorer({
     const turns = state.actions.filter(
       (action) => action.type === 'end-turn',
     ).length;
-    return [
+    const cost: BattleCost = [
       partyFaints,
       // Sub-percent risks (a double critical hit, for example) are ties, so structural costs decide.
       Math.round(state.faintProbability * 100) / 100,
-      counterQualityLoss,
-      answerSetLoss,
+      ...coverageCost,
       resourcesSpent,
       weightedHpLost,
       turns,
     ];
+    const result = { cost, estimatedPartyIds: [...party], counterCoverage };
+    cache.set(state, result);
+    return result;
   };
+  const stateCost = (state: BattleState) => scoreState(state).cost;
   const remainingTurnsHeuristic = (state: BattleState) =>
     aliveBattleRoster(input.defenderRoster, state).reduce(
       (total, defenderEntry) => {
@@ -201,7 +273,42 @@ export function createBattleStateScorer({
     if (costOrder !== 0) return costOrder;
     return 0;
   };
-  return { stateCost, compareStates };
+  const describeState = (state: BattleState): AutoPlanBeamState => {
+    const [
+      partyFaints,
+      faintProbability,
+      uncoveredOpponents,
+      primaryQualityLoss,
+      missingBackups,
+      backupQualityLoss,
+      resourcesSpent,
+      weightedHpLost,
+      turns,
+    ] = stateCost(state);
+    const { estimatedPartyIds, counterCoverage } = scoreState(state);
+    return {
+      leadId: state.leadId,
+      attackerId: state.attackerId,
+      defenderId: state.defenderId,
+      won: aliveBattleRoster(input.defenderRoster, state).length === 0,
+      finished: state.finished,
+      cost: {
+        partyFaints,
+        faintProbability,
+        uncoveredOpponents,
+        primaryQualityLoss,
+        missingBackups,
+        backupQualityLoss,
+        resourcesSpent,
+        weightedHpLost,
+        turns,
+      },
+      remainingTurnsHeuristic: remainingTurnsHeuristic(state),
+      estimatedPartyIds,
+      counterCoverage,
+    };
+  };
+  return { stateCost, compareStates, describeState };
 }
 
 export function createBattleStateRetainer({
@@ -213,15 +320,18 @@ export function createBattleStateRetainer({
   matchupAnalyses,
   stateCost,
   compareStates,
-}: BattleStateRetainerOptions): (
-  candidates: readonly BattleState[],
-) => BattleState[] {
+  carriedPartyIds,
+}: BattleStateRetainerOptions): (candidates: readonly BattleState[]) => {
+  retained: BattleState[];
+  rejected: Map<BattleState, BattleStateRejection>;
+} {
   const stateKey = (state: BattleState) => {
     const last = state.results.at(-1);
     return JSON.stringify({
       leadId: state.leadId,
       attackerId: state.attackerId,
       defenderId: state.defenderId,
+      usedPartyIds: [...usedBattlePartyIds(state, carriedPartyIds)].sort(),
       hp: [...state.hp].sort(([a], [b]) => a.localeCompare(b)),
       hpDistributions: [...state.hpDistributions]
         .sort(([a], [b]) => a.localeCompare(b))
@@ -251,6 +361,7 @@ export function createBattleStateRetainer({
       leadId: state.leadId,
       attackerId: state.attackerId,
       defenderId: state.defenderId,
+      usedPartyIds: [...usedBattlePartyIds(state, carriedPartyIds)].sort(),
       fainted: [...state.fainted].sort(),
       statuses: last?.statuses,
       items: last?.items,
@@ -321,12 +432,17 @@ export function createBattleStateRetainer({
   const dominanceTable = new Map<string, BattleState[]>();
 
   return (candidates) => {
+    const rejected = new Map<BattleState, BattleStateRejection>();
     const unique = new Map<string, BattleState>();
     for (const candidate of candidates) {
       const key = stateKey(candidate);
       const previous = unique.get(key);
       if (!previous || compareStates(candidate, previous) < 0) {
+        if (previous)
+          rejected.set(previous, { cause: 'duplicate', comparison: candidate });
         unique.set(key, candidate);
+      } else {
+        rejected.set(candidate, { cause: 'duplicate', comparison: previous });
       }
     }
     let ranked = [...unique.values()].sort(compareStates);
@@ -337,7 +453,13 @@ export function createBattleStateRetainer({
           return true;
         const key = stateKey(candidate);
         const previous = transpositionTable.get(key);
-        if (previous && compareStates(previous, candidate) <= 0) return false;
+        if (previous && compareStates(previous, candidate) <= 0) {
+          rejected.set(candidate, {
+            cause: 'previously-seen',
+            comparison: previous,
+          });
+          return false;
+        }
         const structuralKey = stateDominanceKey(candidate);
         const priorStates = [
           ...(dominanceTable.get(structuralKey) ?? []),
@@ -345,7 +467,14 @@ export function createBattleStateRetainer({
             (state) => stateDominanceKey(state) === structuralKey,
           ),
         ];
-        if (priorStates.some((state) => dominates(state, candidate))) {
+        const dominatingState = priorStates.find((state) =>
+          dominates(state, candidate),
+        );
+        if (dominatingState) {
+          rejected.set(candidate, {
+            cause: 'dominated',
+            comparison: dominatingState,
+          });
           return false;
         }
         retainedForDominance.push(candidate);
@@ -398,6 +527,23 @@ export function createBattleStateRetainer({
         ]);
       }
     }
-    return retained;
+    const retainedStates = new Set(retained);
+    const ranks = new Map(ranked.map((state, index) => [state, index + 1]));
+    const retainedRanks = retained.map((state) => ({
+      rank: ranks.get(state)!,
+      leadId: state.leadId,
+      attackerId: state.attackerId,
+      defenderId: state.defenderId,
+    }));
+    for (const [index, candidate] of ranked.entries()) {
+      if (!retainedStates.has(candidate)) {
+        rejected.set(candidate, {
+          cause: 'beam-capacity',
+          comparison: retained[0],
+          capacity: { candidateRank: index + 1, retained: retainedRanks },
+        });
+      }
+    }
+    return { retained, rejected };
   };
 }

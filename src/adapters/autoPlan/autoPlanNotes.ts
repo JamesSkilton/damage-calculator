@@ -127,7 +127,7 @@ export function buildFullAutoPlanNotes({
         .map((id) => attackerRoster.find((entry) => entry.id === id)?.label)
         .filter((label): label is string => label !== undefined);
       notes.push(
-        `${bossOpponent.label} has the fewest safe answers; preserving ${answerLabels.join(', ')} is prioritized.`,
+        `${bossOpponent.label} has the fewest initially estimated safe answers: ${answerLabels.join(', ')}.`,
       );
     }
   }

@@ -55,8 +55,10 @@ export type CandidateCost = readonly [
 export type BattleCost = readonly [
   fainted: number,
   faintProbability: number,
-  counterQualityLoss: number,
-  answerSetLoss: number,
+  uncoveredOpponents: number,
+  primaryQualityLoss: number,
+  missingBackups: number,
+  backupQualityLoss: number,
   resources: number,
   weightedHpLost: number,
   turns: number,

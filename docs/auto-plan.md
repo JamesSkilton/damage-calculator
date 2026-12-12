@@ -45,10 +45,14 @@ held-item slot means no item, not an unknown item.
 4. **Keep promising alternatives.** The whole-battle beam retains a limited
    number of distinct states. Its lexicographic cost prioritizes fewer party
    faints, then estimated faint probability rounded to the nearest percentage
-   point, lost counter quality, lost future answers, consumed items, weighted
-   HP loss and turns. Fast one-hit counters rank above slower one-hit and
-   two-hit counters; longer estimated answers rank lower.
-   HP loss is weighted by a Pokémon's usefulness against remaining opponents.
+   point, opponents with no safe answer, quality of the best answer, missing
+   backups, backup quality, consumed items, weighted HP loss and turns.
+   It estimates one party of at most six, retaining already committed members
+   and greedily filling available slots to improve coverage; this is not an
+   exhaustive team selection or a promise that the estimated answers can be
+   used in sequence. Fast one-hit counters rank above slower one-hit and
+   two-hit counters; longer estimated answers rank lower. HP loss is weighted
+   by a Pokémon's usefulness against remaining opponents.
    Wider searches also use an optimistic remaining-turn heuristic and retain
    some diversity between leads and active matchups. Completed wins are
    retained ahead of incomplete states.
@@ -181,6 +185,20 @@ summary**, optionally select **Include full search trace and conditional
 responses**, then select **Generate summary** and **Copy summary**. The summary
 includes the current battle and plan alongside the last auto-plan attempt; run
 the planner and regenerate the summary after changes so the two are comparable.
+The compact summary groups beam-pruned states by safety tier, search width,
+lead, active matchup, option and pruning cause, with a representative ranking,
+estimated party, primary and backup answers, and item assignment. It distinguishes equivalent, previously seen and dominated states
+from beam-capacity pruning. For capacity pruning the comparison is the best
+retained state, not necessarily the state that displaced the candidate: lead
+and matchup diversity also affect retention. Capacity details show the rank
+and lead/matchup of each retained state. Costs are lexicographic; at widths
+above one, the remaining-turn estimate is added to turns. Grouped examples do
+not describe every item trial or every occurrence. The optional full trace
+contains the individual recorded pruning details.
+Width-one lead selection is summarized separately: its cost tuple represents
+incomplete matchup, faint risk plus any boss-reservation penalty, answer-set
+loss, consumed resources, negative remaining HP, turns and remaining opponent
+HP, in that order. The selected lead and whether it was locked are recorded.
 
 ## Testing a new idea
 
