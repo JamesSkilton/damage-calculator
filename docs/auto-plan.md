@@ -151,6 +151,26 @@ items. These estimates are not a substitute for the whole-battle search:
 different trial ordering can change which combinations are reached before the
 budget, and isolated scores can miss useful interactions between items.
 
+### Shadow loadout-screening diagnostics
+
+`FullAutoPlanInput.shadowLoadoutScreening` is an opt-in diagnostic. It proposes
+only a narrow no-op candidate: a single item change from no item to a recognized
+type booster, on a fresh single battle with a neutral field, no future opponent
+or continuation, no ability or Terastallization, and only known static move
+types across the current rosters. The booster must not match any damaging move
+entered for that holder. Unknown moves, dynamic move types, modeled
+item-sensitive moves, Run & Bun AI and all other item classes remain separate.
+
+Shadow mode still runs every whole-battle search. It records the baseline as the
+representative and compares the resulting bounded search objective and planned
+battle behavior after the trial. A matching result is diagnostic evidence only,
+not proof that all reachable battle states are equivalent. It does not use
+isolated `candidateCost`, best-line damage or matchup estimates to skip work.
+No trial is currently skipped, so enumeration, stock feasibility, type-booster
+coverage, tie-breaking, progress totals and search budgets are unchanged; no
+search capacity is freed. Use this mode to collect evidence before considering
+any future pruning.
+
 The battle-planner worker evaluates independent item assignments in a pool of
 up to two nested workers, capped by reported hardware concurrency while
 reserving one logical processor for the coordinator. The baseline search and
@@ -277,8 +297,13 @@ HP, in that order. The selected lead and whether it was locked are recorded.
 For a repeatable reduced Camper Gavi benchmark, run
 `npx tsx --tsconfig tsconfig.app.json scripts\benchmark-auto-plan.ts 3`.
 It reports each run's elapsed time, time to the first complete candidate,
-search outcome, item changes and process memory. This is a reduced fixture, not
-the Battle Girl Laura case; record the revision and worktree state separately.
+full-search count, consumed search nodes, screening proposals, outcome, item
+changes and process memory. Add `shadow` after the optional fixture path to run
+with shadow diagnostics (or pass `3 shadow` for the default reduced fixture).
+The `shadow-noop` fixture isolates one unused-type booster proposal; compare it with
+`npx tsx --tsconfig tsconfig.app.json scripts\benchmark-auto-plan.ts 3 shadow-noop full`.
+This synthetic fixture and reduced Camper Gavi are not the Battle Girl Laura
+case; record the revision and worktree state separately.
 To benchmark a saved plan summary instead, pass its path after the number of
 runs, for example `npx tsx --tsconfig tsconfig.app.json scripts\benchmark-auto-plan.ts 1 sum1.txt`.
 Add `first` after the path to benchmark only a width-1, 750-node search without
@@ -287,6 +312,22 @@ Use `npx tsx --tsconfig tsconfig.app.json scripts\benchmark-auto-plan.ts 5 item-
 for a small synthetic case where the useful Silk Scarf recipient comes after
 eight weaker candidates. The last candidate time is when the last improved
 complete plan was reported, not necessarily when an optimal plan was found.
+
+On 2026-12-12, Node 24.22.1 on an AMD EPYC 7763 ran the current uncommitted
+worktree three times per mode. The synthetic unused-type-booster fixture took
+58, 7 and 7 ms with screening off and 59, 7 and 7 ms in shadow mode (7 ms
+median in both). Both modes ran two whole-battle searches and consumed two
+nodes; shadow mode proposed one candidate, avoided zero searches, and selected
+the same outcome, turns and item assignment. The first run was cold; these
+small-fixture timings are too short to establish a performance improvement.
+
+On the reduced Camper Gavi fixture, baseline runs took 22.316, 18.480 and
+18.245 seconds; shadow runs took 22.514, 18.644 and 18.549 seconds (medians
+18.480 and 18.644 seconds). Both modes ran 10 whole-battle searches, consumed
+3,222 nodes, emitted the same six-turn `no-death` plan with Silk Scarf, and
+proposed/avoided zero searches. The difference is within observed run
+variability. The Laura diagnostic was not available in this checkout, so no
+Laura screening measurement is reported.
 
 On 2026-12-07, Node 22.14.0 on a Ryzen 7 9700X ran this reduced case three
 times. At revision `7449a36` (with an unrelated `docs/note.md` edit), the runs

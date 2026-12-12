@@ -79,6 +79,8 @@ export interface FullAutoPlanInput {
   continuationActions?: readonly BattlePlanAction[];
   /** Allow adding party members and assigning items after the entered actions. */
   allowContinuationSetupChanges?: boolean;
+  /** Record conservative loadout-screening proposals while still running every trial. */
+  shadowLoadoutScreening?: boolean;
 }
 
 export interface AutoPlanProgress {

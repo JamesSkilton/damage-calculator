@@ -25,6 +25,7 @@ export type AutoPlanTrialWorkerMessage =
       sequence: number;
       plan: AutoPlanResult;
       searchCost?: BattleCost;
+      searchNodes?: number;
       itemChoices?: readonly [string, readonly (string | undefined)[]][];
     }
   | { type: 'error'; runId: string; sequence?: number; message: string };

@@ -1,5 +1,6 @@
 import {
   fullPlanItemChoices,
+  fullPlanSearchNodes,
   fullPlanSearchCosts,
 } from 'adapters/autoPlan/autoPlanResultMetadata';
 import type { FullAutoPlanInput } from 'adapters/autoPlan';
@@ -127,6 +128,8 @@ export function createAutoPlanTrialPool(
       return;
     }
     fullPlanSearchCosts.set(message.plan, message.searchCost);
+    if (message.searchNodes !== undefined)
+      fullPlanSearchNodes.set(message.plan, message.searchNodes);
     if (message.itemChoices)
       fullPlanItemChoices.set(message.plan, new Map(message.itemChoices));
     slot.sequence = undefined;
