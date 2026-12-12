@@ -153,6 +153,21 @@ type FullBattleSearch = (
   onProgress?: (message: string) => void,
 ) => AutoPlanResult;
 
+export type OrderedFullBattleTrialRunner = (
+  trials: readonly FullBattleLoadoutTrial[],
+  input: FullAutoPlanInput,
+  searchNodeBudget: number,
+  choices: ItemLoadoutChoices,
+  estimatedTrialDurationMs: number,
+  evaluateTrial: (trial: FullBattleLoadoutTrial) => AutoPlanResult,
+  onStarted: (trial: FullBattleLoadoutTrial) => void,
+  onOrderedResult: (
+    trial: FullBattleLoadoutTrial,
+    result: AutoPlanResult,
+  ) => void,
+  onFallback?: (reason: string) => void,
+) => Promise<string | undefined>;
+
 export function optimizeFullBattleLoadout(
   input: FullAutoPlanInput,
   searchNodeBudget: number,
@@ -162,10 +177,7 @@ export function optimizeFullBattleLoadout(
   replanNodeBudget = searchNodeBudget,
   onCandidate?: (plan: AutoPlanResult) => void,
 ): AutoPlanResult {
-  const { roster, uncertainItems } = input.allowContinuationSetupChanges
-    ? continuationLoadout(input)
-    : { roster: input.attackerRoster, uncertainItems: new Set<string>() };
-  let best = searchFullBattle(
+  const best = searchFullBattle(
     input,
     searchNodeBudget,
     undefined,
@@ -174,8 +186,210 @@ export function optimizeFullBattleLoadout(
   );
   onSearchCompleted?.();
   onCandidate?.(best);
-  const choices = fullPlanItemChoices.get(best);
-  if (!choices?.size) return best;
+  const search = prepareFullBattleLoadout(input, best);
+  if (!search.choices.size) return best;
+  const reducer = createFullBattleLoadoutReducer(search, {
+    onSearchCompleted,
+    onCandidate,
+  });
+  for (const operation of search.operations) {
+    if (operation.type === 'rejected') {
+      reducer.apply(operation);
+      continue;
+    }
+    const reportTrial = (stage: string) =>
+      onProgress?.(
+        `item trial ${operation.sequence} of at most ${search.maxReplans}, ${stage}`,
+      );
+    reportTrial('preparing matchups');
+    const trial = searchFullBattle(
+      input,
+      replanNodeBudget,
+      operation.assignment,
+      search.choices,
+      reportTrial,
+    );
+    reducer.apply(operation, trial);
+  }
+  return reducer.finish();
+}
+
+export async function optimizeFullBattleLoadoutParallel(
+  input: FullAutoPlanInput,
+  searchNodeBudget: number,
+  searchFullBattle: FullBattleSearch,
+  runTrials: OrderedFullBattleTrialRunner,
+  onProgress?: (message: string) => void,
+  onSearchCompleted?: () => void,
+  replanNodeBudget = searchNodeBudget,
+  onCandidate?: (plan: AutoPlanResult) => void,
+  onFallback?: (reason: string) => void,
+): Promise<AutoPlanResult> {
+  const baseline = searchFullBattle(
+    input,
+    searchNodeBudget,
+    undefined,
+    undefined,
+    onProgress,
+  );
+  onSearchCompleted?.();
+  onCandidate?.(baseline);
+  const prepared = prepareFullBattleLoadout(input, baseline);
+  const trials = prepared.operations.filter(
+    (operation): operation is FullBattleLoadoutTrial =>
+      operation.type === 'trial',
+  );
+  if (!prepared.choices.size) return baseline;
+  if (!trials.length) {
+    const reducer = createFullBattleLoadoutReducer(prepared);
+    for (const operation of prepared.operations) reducer.apply(operation);
+    return reducer.finish();
+  }
+  const reducer = createFullBattleLoadoutReducer(prepared, {
+    onSearchCompleted,
+    onCandidate,
+  });
+  let operationIndex = 0;
+  const processRejectionsBefore = (trial: FullBattleLoadoutTrial) => {
+    while (
+      prepared.operations[operationIndex] &&
+      prepared.operations[operationIndex].type === 'rejected'
+    ) {
+      reducer.apply(prepared.operations[operationIndex++]);
+    }
+    if (prepared.operations[operationIndex] !== trial)
+      throw new Error(
+        'Loadout trial results must be reduced in enumeration order.',
+      );
+  };
+  const evaluateTrial = (trial: FullBattleLoadoutTrial) => {
+    const reportTrial = (stage: string) =>
+      onProgress?.(
+        `item trial ${trial.sequence} of at most ${prepared.maxReplans}, ${stage}`,
+      );
+    return searchFullBattle(
+      input,
+      replanNodeBudget,
+      trial.assignment,
+      prepared.choices,
+      reportTrial,
+    );
+  };
+  const firstTrial = trials[0]!;
+  processRejectionsBefore(firstTrial);
+  onProgress?.(
+    `item trial ${firstTrial.sequence} of at most ${prepared.maxReplans}, preparing matchups`,
+  );
+  const firstTrialStartedAt = globalThis.performance?.now();
+  reducer.apply(firstTrial, evaluateTrial(firstTrial));
+  operationIndex++;
+  const remainingTrials = trials.slice(1);
+  if (!remainingTrials.length) {
+    while (operationIndex < prepared.operations.length) {
+      const operation = prepared.operations[operationIndex++];
+      if (operation.type !== 'rejected')
+        throw new Error('A loadout trial result was not received.');
+      reducer.apply(operation);
+    }
+    return reducer.finish();
+  }
+  const estimatedTrialDurationMs =
+    firstTrialStartedAt === undefined
+      ? 0
+      : Math.max(
+          0,
+          (globalThis.performance?.now() ?? firstTrialStartedAt) -
+            firstTrialStartedAt,
+        );
+  let fallbackReported = false;
+  const reportFallback = (reason: string) => {
+    fallbackReported = true;
+    onProgress?.(
+      `Parallel item trials not used; selecting serial search: ${reason}`,
+    );
+    onFallback?.(reason);
+  };
+  const fallback = await runTrials(
+    remainingTrials,
+    input,
+    replanNodeBudget,
+    prepared.choices,
+    estimatedTrialDurationMs,
+    evaluateTrial,
+    (trial) =>
+      onProgress?.(
+        `item trial ${trial.sequence} of at most ${prepared.maxReplans}, preparing matchups`,
+      ),
+    (trial, result) => {
+      processRejectionsBefore(trial);
+      reducer.apply(trial, result);
+      operationIndex++;
+    },
+    reportFallback,
+  );
+  while (operationIndex < prepared.operations.length) {
+    const operation = prepared.operations[operationIndex++];
+    if (operation.type !== 'rejected')
+      throw new Error('A loadout trial result was not received.');
+    reducer.apply(operation);
+  }
+  if (fallback && !fallbackReported) reportFallback(fallback);
+  return reducer.finish();
+}
+
+export interface FullBattleLoadoutTrial {
+  type: 'trial';
+  sequence: number;
+  assignment: ReadonlyMap<string, string | undefined>;
+  option: string;
+}
+
+export interface FullBattleLoadoutRejection {
+  type: 'rejected';
+  option: string;
+}
+
+export type FullBattleLoadoutOperation =
+  FullBattleLoadoutTrial | FullBattleLoadoutRejection;
+
+export interface PreparedFullBattleLoadout {
+  roster: readonly BattlePlanRosterEntry[];
+  choices: ItemLoadoutChoices;
+  operations: readonly FullBattleLoadoutOperation[];
+  maxReplans: number;
+  budgetReached: boolean;
+  state: {
+    best: AutoPlanResult;
+    trace: AutoPlanDecisionTraceEntry[];
+    selectedTrace?: AutoPlanDecisionTraceEntry;
+  };
+}
+
+export function prepareFullBattleLoadout(
+  input: FullAutoPlanInput,
+  baseline: AutoPlanResult,
+): PreparedFullBattleLoadout {
+  const { roster, uncertainItems } = input.allowContinuationSetupChanges
+    ? continuationLoadout(input)
+    : { roster: input.attackerRoster, uncertainItems: new Set<string>() };
+  const choices = fullPlanItemChoices.get(baseline);
+  const operations: FullBattleLoadoutOperation[] = [];
+  const state = {
+    best: baseline,
+    trace: [] as AutoPlanDecisionTraceEntry[],
+    selectedTrace: undefined as AutoPlanDecisionTraceEntry | undefined,
+  };
+  const maxReplans = fullPlanLoadoutReplanLimit(input);
+  if (!choices?.size) {
+    return {
+      roster,
+      choices: choices ?? new Map(),
+      operations,
+      maxReplans,
+      budgetReached: false,
+      state,
+    };
+  }
   const benefits = itemBenefits.get(choices);
   const benefitOf = (entry: BattlePlanRosterEntry, item: string | undefined) =>
     benefits?.get(entry.id)?.get(toID(item ?? '')) ?? NO_ITEM_BENEFIT;
@@ -197,7 +411,6 @@ export function optimizeFullBattleLoadout(
     a: { entry: BattlePlanRosterEntry; item: string | undefined },
     b: { entry: BattlePlanRosterEntry; item: string | undefined },
   ) => compareCosts(benefitOf(b.entry, b.item), benefitOf(a.entry, a.item));
-  const visited = new Set<string>();
   const assignmentKey = (items: ReadonlyMap<string, string | undefined>) =>
     JSON.stringify(
       roster.map((entry) => [
@@ -205,45 +418,6 @@ export function optimizeFullBattleLoadout(
         items.has(entry.id) ? items.get(entry.id) : entry.combatant.item,
       ]),
     );
-  const itemPreference = (plan: AutoPlanResult) => {
-    const fought = new Set([
-      ...(plan.startingAttackerId ? [plan.startingAttackerId] : []),
-      ...plan.actions.flatMap((action) =>
-        action.type === 'switch' && action.actor === 'attacker'
-          ? [action.targetPokemonId]
-          : [],
-      ),
-    ]);
-    return roster.reduce((rank, entry) => {
-      if (!fought.has(entry.id)) return rank;
-      const item = Object.hasOwn(plan.itemChanges, entry.id)
-        ? plan.itemChanges[entry.id]
-        : entry.combatant.item;
-      const itemRank = choices
-        .get(entry.id)
-        ?.findIndex((candidate) => candidate === item);
-      return rank + (itemRank === undefined || itemRank < 0 ? 10 : itemRank);
-    }, 0);
-  };
-  const compareItemTrials = (a: AutoPlanResult, b: AutoPlanResult) => {
-    const incompleteOrder =
-      Number(a.outcome === 'no-ko') - Number(b.outcome === 'no-ko');
-    if (incompleteOrder !== 0) return incompleteOrder;
-    if (a.outcome === 'no-ko' && b.outcome === 'no-ko') {
-      const remainingOrder =
-        (a.remainingOpponentIds?.length ?? Number.MAX_SAFE_INTEGER) -
-        (b.remainingOpponentIds?.length ?? Number.MAX_SAFE_INTEGER);
-      if (remainingOrder !== 0) return remainingOrder;
-    }
-    const aCost = fullPlanSearchCosts.get(a);
-    const bCost = fullPlanSearchCosts.get(b);
-    if (aCost && bCost) {
-      const objectiveOrder = compareCosts(aCost, bCost);
-      if (objectiveOrder !== 0) return objectiveOrder;
-    }
-    const itemOrder = itemPreference(a) - itemPreference(b);
-    return itemOrder || a.turns - b.turns;
-  };
   const loadoutHasStock = (items: ReadonlyMap<string, string | undefined>) => {
     if (!input.availableItems) return true;
     const stock = new Map<string, number>();
@@ -285,8 +459,10 @@ export function optimizeFullBattleLoadout(
     }
     return next;
   };
-  const trace: AutoPlanDecisionTraceEntry[] = [];
-  const maxReplans = fullPlanLoadoutReplanLimit(input);
+  const visited = new Set<string>();
+  const initialAssignment = new Map(Object.entries(baseline.itemChanges));
+  const pending = [initialAssignment];
+  visited.add(assignmentKey(initialAssignment));
   let replans = 0;
   let budgetReached = false;
   const eligible = roster.filter(
@@ -295,11 +471,6 @@ export function optimizeFullBattleLoadout(
       input.allowContinuationSetupChanges ||
       !entry.combatant.item,
   );
-  const initialAssignment = new Map(Object.entries(best.itemChanges));
-  const pending = [initialAssignment];
-  visited.add(assignmentKey(initialAssignment));
-  let selectedTrace: AutoPlanDecisionTraceEntry | undefined;
-
   const tryAssignment = (
     assignment: ReadonlyMap<string, string | undefined>,
     option: string,
@@ -307,15 +478,7 @@ export function optimizeFullBattleLoadout(
     const key = assignmentKey(assignment);
     if (visited.has(key)) return;
     if (!loadoutHasStock(assignment)) {
-      recordDecision(
-        trace,
-        'whole-battle item allocation',
-        option,
-        1_000_000_000,
-        undefined,
-        'rejected',
-        'The assignment exceeds shared held-item and bag stock.',
-      );
+      operations.push({ type: 'rejected', option });
       return;
     }
     if (replans >= maxReplans) {
@@ -324,42 +487,14 @@ export function optimizeFullBattleLoadout(
     }
     visited.add(key);
     replans += 1;
-    const reportTrial = (stage: string) =>
-      onProgress?.(`item trial ${replans} of at most ${maxReplans}, ${stage}`);
-    reportTrial('preparing matchups');
-    const trial = searchFullBattle(
-      input,
-      replanNodeBudget,
-      assignment,
-      choices,
-      reportTrial,
-    );
-    onSearchCompleted?.();
-    pending.push(new Map(assignment));
-    const improves = compareItemTrials(trial, best) < 0;
-    const traceEntry = recordDecision(
-      trace,
-      'whole-battle item allocation',
+    operations.push({
+      type: 'trial',
+      sequence: replans,
+      assignment: new Map(assignment),
       option,
-      (trial.estimatedFaintProbability ?? 0) * 1_000_000 + trial.turns,
-      lowestTraceHp(trial.decisionTrace),
-      improves ? 'selected' : 'rejected',
-      improves
-        ? 'The whole-battle lexicographic cost improved.'
-        : 'Retained for further item combinations; the current plan did not improve.',
-    );
-    if (improves) {
-      if (selectedTrace) {
-        selectedTrace.status = 'rejected';
-        selectedTrace.reason =
-          'Superseded by a better whole-battle item assignment.';
-      }
-      best = trial;
-      selectedTrace = traceEntry;
-      onCandidate?.(best);
-    }
+    });
+    pending.push(new Map(assignment));
   };
-
   const sharedItems = new Set(
     eligible.flatMap((entry) =>
       (choices.get(entry.id) ?? []).filter(
@@ -403,7 +538,6 @@ export function optimizeFullBattleLoadout(
       tryItem(initialAssignment, entry, item, true);
     if (budgetReached) break;
   }
-
   const healingItems = new Set(['oranberry', 'sitrusberry', 'leftovers']);
   const orderedSharedItems = [...sharedItems].sort(
     (a, b) =>
@@ -430,7 +564,6 @@ export function optimizeFullBattleLoadout(
     if (added > 1) tryAssignment(assignment, `Shared ${item} loadout`);
     if (budgetReached) break;
   }
-
   while (pending.length && !budgetReached) {
     const assignment = pending.shift()!;
     const alternatives = eligible.map((entry) => ({
@@ -467,16 +600,118 @@ export function optimizeFullBattleLoadout(
       }
     }
   }
-
-  const result: AutoPlanResult = {
-    ...best,
-    decisionTrace: [...(best.decisionTrace ?? []), ...trace],
+  return {
+    roster,
+    choices,
+    operations,
+    maxReplans,
+    budgetReached,
+    state,
   };
-  const cost = fullPlanSearchCosts.get(best);
-  if (cost) fullPlanSearchCosts.set(result, cost);
-  fullPlanItemChoices.set(result, fullPlanItemChoices.get(best) ?? choices);
-  if (budgetReached) fullPlanLoadoutBudgetReached.set(result, maxReplans);
-  return result;
+}
+
+export function createFullBattleLoadoutReducer(
+  prepared: PreparedFullBattleLoadout,
+  callbacks: {
+    onSearchCompleted?: () => void;
+    onCandidate?: (plan: AutoPlanResult) => void;
+  } = {},
+) {
+  const { state, choices, maxReplans } = prepared;
+  const itemPreference = (plan: AutoPlanResult) => {
+    const fought = new Set([
+      ...(plan.startingAttackerId ? [plan.startingAttackerId] : []),
+      ...plan.actions.flatMap((action) =>
+        action.type === 'switch' && action.actor === 'attacker'
+          ? [action.targetPokemonId]
+          : [],
+      ),
+    ]);
+    return prepared.roster.reduce((rank, entry) => {
+      if (!fought.has(entry.id)) return rank;
+      const item = Object.hasOwn(plan.itemChanges, entry.id)
+        ? plan.itemChanges[entry.id]
+        : entry.combatant.item;
+      const itemRank = choices
+        .get(entry.id)
+        ?.findIndex((candidate) => candidate === item);
+      return rank + (itemRank === undefined || itemRank < 0 ? 10 : itemRank);
+    }, 0);
+  };
+  const compareItemTrials = (a: AutoPlanResult, b: AutoPlanResult) => {
+    const incompleteOrder =
+      Number(a.outcome === 'no-ko') - Number(b.outcome === 'no-ko');
+    if (incompleteOrder !== 0) return incompleteOrder;
+    if (a.outcome === 'no-ko' && b.outcome === 'no-ko') {
+      const remainingOrder =
+        (a.remainingOpponentIds?.length ?? Number.MAX_SAFE_INTEGER) -
+        (b.remainingOpponentIds?.length ?? Number.MAX_SAFE_INTEGER);
+      if (remainingOrder !== 0) return remainingOrder;
+    }
+    const aCost = fullPlanSearchCosts.get(a);
+    const bCost = fullPlanSearchCosts.get(b);
+    if (aCost && bCost) {
+      const objectiveOrder = compareCosts(aCost, bCost);
+      if (objectiveOrder !== 0) return objectiveOrder;
+    }
+    const itemOrder = itemPreference(a) - itemPreference(b);
+    return itemOrder || a.turns - b.turns;
+  };
+  return {
+    apply(operation: FullBattleLoadoutOperation, trial?: AutoPlanResult) {
+      if (operation.type === 'rejected') {
+        recordDecision(
+          state.trace,
+          'whole-battle item allocation',
+          operation.option,
+          1_000_000_000,
+          undefined,
+          'rejected',
+          'The assignment exceeds shared held-item and bag stock.',
+        );
+        return;
+      }
+      if (!trial) throw new Error('A loadout trial result is required.');
+      callbacks.onSearchCompleted?.();
+      const improves = compareItemTrials(trial, state.best) < 0;
+      const traceEntry = recordDecision(
+        state.trace,
+        'whole-battle item allocation',
+        operation.option,
+        (trial.estimatedFaintProbability ?? 0) * 1_000_000 + trial.turns,
+        lowestTraceHp(trial.decisionTrace),
+        improves ? 'selected' : 'rejected',
+        improves
+          ? 'The whole-battle lexicographic cost improved.'
+          : 'Retained for further item combinations; the current plan did not improve.',
+      );
+      if (improves) {
+        if (state.selectedTrace) {
+          state.selectedTrace.status = 'rejected';
+          state.selectedTrace.reason =
+            'Superseded by a better whole-battle item assignment.';
+        }
+        state.best = trial;
+        state.selectedTrace = traceEntry;
+        callbacks.onCandidate?.(state.best);
+      }
+    },
+    finish(): AutoPlanResult {
+      const result: AutoPlanResult = {
+        ...state.best,
+        decisionTrace: [...(state.best.decisionTrace ?? []), ...state.trace],
+      };
+      const cost = fullPlanSearchCosts.get(state.best);
+      if (cost) fullPlanSearchCosts.set(result, cost);
+      fullPlanItemChoices.set(
+        result,
+        fullPlanItemChoices.get(state.best) ?? choices,
+      );
+      if (prepared.budgetReached)
+        fullPlanLoadoutBudgetReached.set(result, maxReplans);
+      return result;
+    },
+  };
 }
 
 /** Ranks item choices per Pokémon before whole-battle loadout trials. */
