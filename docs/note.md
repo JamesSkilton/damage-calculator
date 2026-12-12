@@ -4,14 +4,12 @@ Todo:
 - maybe move auto battle to server
 
 in progress:
-- would need to show the auto battle working behid the scenes or like loading or soemtmhing
-
-To review again
-- back to back battles, a way to have two battles bakc to abck with same party
-- continue to next fgight is a bit derpy
 
 
 done:
+- back to back battles, a way to have two battles bakc to abck with same party
+- continue to next fgight is a bit derpy
+- would need to show the auto battle working behid the scenes or like loading or soemtmhing
 - soak not working
 - think swtich logic isnt totally there - because if all conditions moean that both pokemon are in same condition e.g all can die for exmaple then it takes the next mon in the party list e.g 1 then 2 then 3 etc
 - on my switch the suggested move needs to be based on the swtiching mon but the damange needs to apply on the mon swithcing in

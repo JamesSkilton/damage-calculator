@@ -370,10 +370,7 @@ describe('counter estimates', () => {
       safety: 'no-death' as const,
       useRunAndBunAi: true,
     };
-    const { matchupAnalyses, matchupMatrix, answerSets } = analyzeMatchups(
-      battle,
-      [],
-    );
+    const { matchupAnalyses, matchupMatrix } = analyzeMatchups(battle, []);
     const state = createInitialBattleState(battle, monferno.id, new Map());
     const monfernoAnalysis = matchupAnalyses.get('monferno\u0000d')!;
     const diggersbyAnalysis = matchupAnalyses.get('diggersby\u0000d')!;
@@ -405,8 +402,9 @@ describe('counter estimates', () => {
       input: battle,
       initialHpDistribution: new Map(),
       matchupAnalyses,
-      answerSets,
       safeAnswersFor: () => ['monferno', 'diggersby'],
+      carriedPartyIds: new Set(),
+      allowPartyAdditions: true,
     });
     expect(
       scorer.compareStates(

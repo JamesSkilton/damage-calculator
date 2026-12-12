@@ -64,12 +64,13 @@ import {
   createInitialBattleState,
   continueBattleState,
   snapshotBattleRosterEntry,
+  usedBattlePartyIds,
+  MAX_PARTY_SIZE,
   type BattleState,
 } from './autoPlanState';
 import { planSegment } from './autoPlanTactical';
 import { recordDecision } from './autoPlanTrace';
 
-const MAX_PARTY_SIZE = 6;
 export const MAX_FULL_PLAN_SEARCH_NODES = 1500;
 
 interface FullPlanSearchBudget {
@@ -337,7 +338,7 @@ export function buildFullAutoPlanAtSafety(
               ? 'Scored against the first opponent while reserving the only safe answer to the boss.'
               : 'Scored against the first opposing Pokémon.',
           );
-          return { entry, cost, trace: entryTrace };
+          return { entry, cost, reservePenalty, trace: entryTrace };
         })
       : [];
   if (beamWidth > 1 && canChooseLead) {
@@ -365,15 +366,28 @@ export function buildFullAutoPlanAtSafety(
       }
     }
   }
-  for (const { entry, trace } of leadCosts) {
+  const diagnosticItemChanges = Object.fromEntries(
+    [...loadout.items].map(([id, item]) => [id, item ?? null]),
+  );
+  for (const { entry, cost, reservePenalty, trace } of leadCosts) {
     if (!trace) continue;
     trace.status = entry.id === planStart.id ? 'selected' : 'rejected';
     trace.reason =
       entry.id === planStart.id
         ? 'Selected as the lead for the first matchup.'
         : canChooseLead
-          ? 'A lower-cost lead was preferred for the first matchup.'
+          ? 'Another lead was preferred by the first-matchup ranking; ties keep the earlier choice.'
           : 'Starting lead is locked for the continued fight.';
+    trace.leadSelection = {
+      safety: input.safety ?? 'any',
+      itemChanges: diagnosticItemChanges,
+      candidateId: entry.id,
+      selectedId: planStart.id,
+      leadLocked: !canChooseLead,
+      candidateCost: cost,
+      selectedCost: leadCost,
+      reservePenalty,
+    };
   }
   if (beamWidth === 1 && planStart.id !== start.id) {
     input = { ...input, attackerRosterId: planStart.id };
@@ -518,13 +532,15 @@ export function buildFullAutoPlanAtSafety(
 
   const safeAnswersForState = (defenderId: string, state: BattleState) =>
     safeAnswersFor(input, matchupAnalyses, defenderId, state);
-  const { stateCost, compareStates } = createBattleStateScorer({
+  const { stateCost, compareStates, describeState } = createBattleStateScorer({
     beamWidth,
     input,
     initialHpDistribution,
     matchupAnalyses,
-    answerSets,
     safeAnswersFor: safeAnswersForState,
+    carriedPartyIds,
+    allowPartyAdditions:
+      !continuing || Boolean(input.allowContinuationSetupChanges),
   });
 
   const retainBestStates = createBattleStateRetainer({
@@ -536,6 +552,7 @@ export function buildFullAutoPlanAtSafety(
     matchupAnalyses,
     stateCost,
     compareStates,
+    carriedPartyIds,
   });
 
   const searchBudget = sharedBudget ?? { remaining: searchNodeBudget };
@@ -804,19 +821,7 @@ export function buildFullAutoPlanAtSafety(
         continue;
       }
       const defenderLeft = alive(input.defenderRoster, state);
-      const usedAttackerIds = new Set([
-        ...carriedPartyIds,
-        state.leadId,
-        ...state.actions.flatMap((action) =>
-          action.actor === 'attacker' && action.type === 'switch'
-            ? [action.targetPokemonId]
-            : action.actor === 'attacker' &&
-                action.type === 'move' &&
-                action.pokemonId
-              ? [action.pokemonId]
-              : [],
-        ),
-      ]);
+      const usedAttackerIds = usedBattlePartyIds(state, carriedPartyIds);
       const attackerLeft = alive(input.attackerRoster, state).filter(
         (entry) =>
           usedAttackerIds.has(entry.id) ||
@@ -1318,12 +1323,48 @@ export function buildFullAutoPlanAtSafety(
       }
     }
     if (nodeBudgetReached && expanded.length === 0) expanded.push(...states);
-    const nextStates = retainBestStates(expanded);
+    const { retained: nextStates, rejected } = retainBestStates(expanded);
     const retainedStates = new Set(nextStates);
+    const descriptions = new Map<
+      BattleState,
+      ReturnType<typeof describeState>
+    >();
+    const describe = (state: BattleState) => {
+      let description = descriptions.get(state);
+      if (!description) {
+        description = describeState(state);
+        descriptions.set(state, description);
+      }
+      return description;
+    };
     for (const [candidateState, trace] of stateTraces) {
       if (!retainedStates.has(candidateState)) {
         trace.status = 'rejected';
-        trace.reason = 'Pruned by the whole-battle beam width.';
+        const rejection = rejected.get(candidateState);
+        if (rejection) {
+          trace.reason =
+            rejection.cause === 'duplicate'
+              ? 'An equivalent state was preferred.'
+              : rejection.cause === 'previously-seen'
+                ? 'An equivalent state was already retained in an earlier step.'
+                : rejection.cause === 'dominated'
+                  ? 'A comparable state had no worse cost and HP.'
+                  : 'Not retained within the beam capacity; lead and matchup diversity also affect selection.';
+          trace.beamPruning = {
+            cause: rejection.cause,
+            safety: input.safety ?? 'any',
+            width: beamWidth,
+            step: iteration + 1,
+            itemChanges: diagnosticItemChanges,
+            candidate: describe(candidateState),
+            ...(rejection.comparison
+              ? { comparison: describe(rejection.comparison) }
+              : {}),
+            ...(rejection.capacity ? { capacity: rejection.capacity } : {}),
+          };
+        } else {
+          trace.reason = 'Not retained by the whole-battle search.';
+        }
       } else if (candidateState === nextStates[0]) {
         trace.status = 'selected';
         trace.reason = 'Best retained whole-battle state so far.';
@@ -1394,6 +1435,7 @@ export function buildFullAutoPlanAtSafety(
   }
   for (const trace of decisionTrace) {
     if (trace.decision === 'lead selection') {
+      if (trace.leadSelection) continue;
       trace.status =
         trace.option === `${finalLead.label} (${finalLead.id})`
           ? 'selected'
