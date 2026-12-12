@@ -60,7 +60,6 @@ export type BattleCost = readonly [
   missingBackups: number,
   backupQualityLoss: number,
   resources: number,
-  weightedHpLost: number,
   turns: number,
 ];
 
@@ -87,7 +86,10 @@ function consumedResources(candidate: Candidate): number {
   return itemState && itemState !== 'held' ? 1 : 0;
 }
 
-export function candidateCost(candidate?: Candidate): CandidateCost {
+export function candidateCost(
+  candidate?: Candidate,
+  preferRemainingHp = true,
+): CandidateCost {
   if (!candidate) {
     return [1, 1, 0, 0, 0, MAX_TURNS, Number.MAX_SAFE_INTEGER];
   }
@@ -96,7 +98,7 @@ export function candidateCost(candidate?: Candidate): CandidateCost {
     candidate.faintProbability,
     0,
     consumedResources(candidate),
-    -lastAttackerHp(candidate.line),
+    preferRemainingHp ? -lastAttackerHp(candidate.line) : 0,
     candidate.turns,
     lastDefenderHp(candidate.line),
   ];
@@ -128,9 +130,13 @@ export function isBetter(
   a: Candidate,
   b: Candidate | undefined,
   currentItem?: string,
+  preferRemainingHp = true,
 ): boolean {
   if (!b) return true;
-  const costOrder = compareCosts(candidateCost(a), candidateCost(b));
+  const costOrder = compareCosts(
+    candidateCost(a, preferRemainingHp),
+    candidateCost(b, preferRemainingHp),
+  );
   if (costOrder !== 0) return costOrder < 0;
   return a.item === currentItem && b.item !== currentItem;
 }
@@ -139,8 +145,12 @@ function compareCandidates(
   a: Candidate,
   b: Candidate,
   currentItem?: string,
+  preferRemainingHp = true,
 ): number {
-  const costOrder = compareCosts(candidateCost(a), candidateCost(b));
+  const costOrder = compareCosts(
+    candidateCost(a, preferRemainingHp),
+    candidateCost(b, preferRemainingHp),
+  );
   if (costOrder !== 0) return costOrder;
   if (a.item === currentItem && b.item !== currentItem) return -1;
   if (b.item === currentItem && a.item !== currentItem) return 1;
@@ -171,17 +181,21 @@ export function topDistinctCandidates(
   candidates: readonly Candidate[],
   width: number,
   currentItem?: string,
+  preferRemainingHp = true,
 ): Candidate[] {
   const unique = new Map<string, Candidate>();
   for (const candidate of candidates) {
     const key = candidateStateKey(candidate);
     const previous = unique.get(key);
-    if (!previous || isBetter(candidate, previous, currentItem)) {
+    if (
+      !previous ||
+      isBetter(candidate, previous, currentItem, preferRemainingHp)
+    ) {
       unique.set(key, candidate);
     }
   }
   return [...unique.values()]
-    .sort((a, b) => compareCandidates(a, b, currentItem))
+    .sort((a, b) => compareCandidates(a, b, currentItem, preferRemainingHp))
     .slice(0, width);
 }
 

@@ -35,12 +35,19 @@ import {
   conditionalBattleStatesCompatible,
   conditionalOutcomesCompatible,
 } from './autoPlanConditional';
-import { hpDistributionFromRange } from './autoPlanHp';
+import {
+  estimateLineFaintProbability,
+  hpDistributionFromRange,
+} from './autoPlanHp';
 import {
   continuationLoadoutRoster,
   rankLoadoutItemChoices,
 } from './autoPlanLoadout';
-import { analyzeMatchups, safeAnswersFor } from './autoPlanMatchups';
+import {
+  analyzeMatchups,
+  counterQualityFor,
+  safeAnswersFor,
+} from './autoPlanMatchups';
 import {
   SETUP_MOVES,
   CHOICE_ITEMS,
@@ -70,8 +77,7 @@ import {
 } from './autoPlanState';
 import { planSegment } from './autoPlanTactical';
 import { recordDecision } from './autoPlanTrace';
-
-export const MAX_FULL_PLAN_SEARCH_NODES = 1500;
+import { resolveFullPlanSearchBudget } from './autoPlanSettings';
 
 interface FullPlanSearchBudget {
   remaining: number;
@@ -135,11 +141,91 @@ function finalizeFullAutoPlan({
 
 export function buildFullAutoPlanAtSafety(
   input: FullAutoPlanInput,
-  searchNodeBudget = MAX_FULL_PLAN_SEARCH_NODES,
+  searchNodeBudget = resolveFullPlanSearchBudget(input.searchNodeBudget),
   loadoutOverride?: ReadonlyMap<string, string | undefined>,
   loadoutChoices?: ItemLoadoutChoices,
   onProgress?: (message: string) => void,
   sharedBudget?: FullPlanSearchBudget,
+): AutoPlanResult {
+  const limit = Number.isFinite(input.counterCandidateLimit)
+    ? Math.max(1, Math.min(10, Math.floor(input.counterCandidateLimit!)))
+    : 3;
+  const budget = sharedBudget ?? { remaining: searchNodeBudget };
+  if (input.attackerRoster.length <= limit || budget.remaining < 2) {
+    return searchFullBattleAtSafety(
+      input,
+      searchNodeBudget,
+      loadoutOverride,
+      loadoutChoices,
+      onProgress,
+      budget,
+      false,
+      limit,
+    );
+  }
+
+  const initialBudget = Math.floor(budget.remaining / 2);
+  const shortlistBudget = { remaining: initialBudget };
+  onProgress?.(`Searching ${limit} counter candidates per opponent`);
+  const shortlisted = searchFullBattleAtSafety(
+    input,
+    initialBudget,
+    loadoutOverride,
+    loadoutChoices,
+    onProgress,
+    shortlistBudget,
+    true,
+    limit,
+  );
+  budget.remaining -= initialBudget - shortlistBudget.remaining;
+  if (shortlisted.outcome !== 'no-ko' || budget.remaining <= 0)
+    return shortlisted;
+
+  onProgress?.('Expanding counter candidates');
+  const expandedBudget = budget.remaining;
+  const expanded = searchFullBattleAtSafety(
+    input,
+    expandedBudget,
+    loadoutOverride,
+    loadoutChoices,
+    onProgress,
+    budget,
+    false,
+    limit,
+  );
+  const shortlistRemaining =
+    shortlisted.remainingOpponentIds?.length ?? Number.MAX_SAFE_INTEGER;
+  const expandedRemaining =
+    expanded.remainingOpponentIds?.length ?? Number.MAX_SAFE_INTEGER;
+  const shortlistCost = fullPlanSearchCosts.get(shortlisted);
+  const expandedCost = fullPlanSearchCosts.get(expanded);
+  const best =
+    expanded.outcome !== 'no-ko' ||
+    expandedRemaining < shortlistRemaining ||
+    (expandedRemaining === shortlistRemaining &&
+      (!shortlistCost ||
+        (expandedCost && compareCosts(expandedCost, shortlistCost) < 0)))
+      ? expanded
+      : shortlisted;
+  best.decisionTrace = [
+    ...(shortlisted.decisionTrace ?? []),
+    ...(expanded.decisionTrace ?? []),
+  ];
+  best.notes.push(
+    'The initial counter shortlist did not produce a complete plan; the search expanded to other candidates.',
+  );
+  return best;
+}
+
+function searchFullBattleAtSafety(
+  input: FullAutoPlanInput,
+  searchNodeBudget: number,
+  loadoutOverride: ReadonlyMap<string, string | undefined> | undefined,
+  loadoutChoices: ItemLoadoutChoices | undefined,
+  onProgress: ((message: string) => void) | undefined,
+  sharedBudget: FullPlanSearchBudget,
+  shortlistOnly: boolean,
+  counterCandidateLimit: number,
 ): AutoPlanResult {
   const { generation } = input;
   const beamWidth = Number.isFinite(input.beamWidth)
@@ -296,12 +382,13 @@ export function buildFullAutoPlanAtSafety(
               defenderMoves: entryMoves(opponent),
               useRunAndBunAi: input.useRunAndBunAi,
               safety: input.safety,
+              preferRemainingHp: false,
               initialPartyState: input.initialPartyState,
             },
             [entry.combatant.item],
             decisionTrace,
           )[0];
-          const baseCost = candidateCost(candidate);
+          const baseCost = candidateCost(candidate, false);
           const bossAnswers = bossOpponent
             ? (answerSets.get(bossOpponent.id) ?? [])
             : [];
@@ -535,7 +622,6 @@ export function buildFullAutoPlanAtSafety(
   const { stateCost, compareStates, describeState } = createBattleStateScorer({
     beamWidth,
     input,
-    initialHpDistribution,
     matchupAnalyses,
     safeAnswersFor: safeAnswersForState,
     carriedPartyIds,
@@ -681,21 +767,84 @@ export function buildFullAutoPlanAtSafety(
       return true;
     };
 
-    for (const branch of branches) {
+    const branchKeys = branches.map((branch, branchIndex) => {
+      if (
+        branch.state.results.length !==
+        prefix.actions.length + branch.actions.length
+      )
+        return `unique:${branchIndex}`;
+      let skippedAfterKo = false;
+      const actions = branch.actions.map((action, index) => {
+        const resultIndex = prefix.actions.length + index;
+        const step = branch.state.results[resultIndex];
+        const previous = branch.state.results[resultIndex - 1];
+        if (
+          action.actor === 'defender' &&
+          action.type === 'move' &&
+          step?.action.type === 'move' &&
+          step.action.move.skipped &&
+          previous?.defenderHp.max === 0
+        ) {
+          skippedAfterKo = true;
+          return {
+            actor: 'defender',
+            type: 'skipped-after-ko',
+            pokemonId: action.pokemonId,
+          };
+        }
+        return Object.fromEntries(
+          Object.entries(action).filter(([key]) => key !== 'id'),
+        );
+      });
+      return skippedAfterKo ? JSON.stringify(actions) : `unique:${branchIndex}`;
+    });
+    const remainingBranchKeys = new Set(branchKeys);
+    const solvedBranches = new Map<
+      string,
+      { actions: readonly BattlePlanAction[]; next?: AutoPlanConditionalPlan }
+    >();
+    for (const [index, branch] of branches.entries()) {
       if (searchBudget.remaining <= 0) {
         nodeBudgetReached = true;
         return fail('The shared search budget was exhausted.');
       }
       searchBudget.remaining--;
+      const branchKey = branchKeys[index];
+      const cached = solvedBranches.get(branchKey);
+      if (cached) {
+        if (
+          !policyWins(
+            {
+              turn: policy.turn,
+              attackerMove: policy.attackerMove,
+              responses: [
+                {
+                  opponentMove: '',
+                  actions: cached.actions,
+                  next: cached.next,
+                },
+              ],
+            },
+            branch.state.actions,
+          )
+        )
+          return fail('An equivalent response continuation is unsafe.');
+        continuations.set(
+          JSON.stringify(branch.actions.map((action) => action.id)),
+          cached,
+        );
+        continue;
+      }
+      remainingBranchKeys.delete(branchKey);
       const branchNodeBudget = Math.min(
         searchBudget.remaining,
         Math.max(
           20,
-          Math.floor(searchBudget.remaining / (branches.length + 1)),
+          Math.floor(searchBudget.remaining / (remainingBranchKeys.size + 2)),
         ),
       );
       const branchBudget = { remaining: branchNodeBudget };
-      const continuation = buildFullAutoPlanAtSafety(
+      const continuation = searchFullBattleAtSafety(
         {
           ...input,
           attackerRosterId: prefix.leadId,
@@ -710,6 +859,8 @@ export function buildFullAutoPlanAtSafety(
         new Map(),
         onProgress,
         branchBudget,
+        shortlistOnly,
+        counterCandidateLimit,
       );
       searchBudget.remaining -= branchNodeBudget - branchBudget.remaining;
       if (continuation.outcome !== 'guaranteed-ko') {
@@ -774,13 +925,15 @@ export function buildFullAutoPlanAtSafety(
             'A conditional continuation has an incomplete or unsafe path.',
           );
       }
+      const solved = {
+        actions: suffix.slice(0, policyStart),
+        next: continuation.conditionalPlan,
+      };
       continuations.set(
         JSON.stringify(branch.actions.map((action) => action.id)),
-        {
-          actions: suffix.slice(0, policyStart),
-          next: continuation.conditionalPlan,
-        },
+        solved,
       );
+      solvedBranches.set(branchKey, solved);
       const cost = fullPlanSearchCosts.get(continuation);
       if (
         !representative ||
@@ -906,14 +1059,62 @@ export function buildFullAutoPlanAtSafety(
       }
 
       const defenderEntry = findEntry(input.defenderRoster, state.defenderId)!;
+      const responsesBeforeSwitch = attackerFainted
+        ? []
+        : defenderMovesFor(state);
+      const safeAnswers = new Set(safeAnswersForState(defenderEntry.id, state));
+      const rankedCounters = attackerLeft
+        .map((entry) => {
+          const analysis = matchupAnalyses.get(
+            `${entry.id}\u0000${defenderEntry.id}`,
+          );
+          const quality =
+            analysis && safeAnswers.has(entry.id)
+              ? counterQualityFor(
+                  input,
+                  analysis,
+                  entry.id,
+                  defenderEntry.id,
+                  state,
+                )
+              : 0;
+          const riskyTurns =
+            input.safety === 'any' && analysis?.turnsToKo !== null
+              ? analysis?.turnsToKo
+              : undefined;
+          return { entry, quality, riskyTurns };
+        })
+        .filter(
+          ({ quality, riskyTurns }) => quality > 0 || riskyTurns !== undefined,
+        )
+        .sort(
+          (a, b) =>
+            b.quality - a.quality ||
+            (a.riskyTurns ?? Number.MAX_SAFE_INTEGER) -
+              (b.riskyTurns ?? Number.MAX_SAFE_INTEGER),
+        );
+      const shortlistedIds = new Set(
+        rankedCounters
+          .slice(0, counterCandidateLimit)
+          .map(({ entry }) => entry.id),
+      );
       const attackers = [
         ...attackerLeft.filter((entry) => entry.id === state.attackerId),
-        ...attackerLeft.filter((entry) => entry.id !== state.attackerId),
+        ...attackerLeft.filter(
+          (entry) =>
+            entry.id !== state.attackerId && shortlistedIds.has(entry.id),
+        ),
+        ...attackerLeft.filter(
+          (entry) =>
+            entry.id !== state.attackerId && !shortlistedIds.has(entry.id),
+        ),
       ];
       let generated = false;
       let conditionalVictory = false;
       for (const entry of attackers) {
         const switching = entry.id !== state.attackerId;
+        if (shortlistOnly && switching && !shortlistedIds.has(entry.id))
+          continue;
         let trial = state;
         let rejectionReason: string | undefined;
         let switchResponsePlan: AutoPlanConditionalPlan | undefined;
@@ -935,9 +1136,8 @@ export function buildFullAutoPlanAtSafety(
             });
             trial = advance(state, incoming, entry.id, state.defenderId);
           } else {
-            const responseMoves = defenderMovesFor(state);
-            const responses = responseMoves.length
-              ? responseMoves
+            const responses = responsesBeforeSwitch.length
+              ? responsesBeforeSwitch
               : [undefined];
             const conditionalResponses: AutoPlanConditionalPlan['responses'][number][] =
               [];
@@ -986,6 +1186,59 @@ export function buildFullAutoPlanAtSafety(
                 entry.id,
                 state.defenderId,
               );
+              const incomingEntry = snapshot(entry, state);
+              const currentDefender = snapshot(defenderEntry, state);
+              const switchRisk = estimateLineFaintProbability(
+                {
+                  generation,
+                  field: state.results.at(-1)?.field ?? input.field,
+                  attacker: incomingEntry.combatant,
+                  defender: currentDefender.combatant,
+                  attackerRoster: [incomingEntry],
+                  defenderRoster: [currentDefender],
+                  attackerRosterId: entry.id,
+                  defenderRosterId: defenderEntry.id,
+                  attackerMoves: entryMoves(entry),
+                  defenderMoves: entryMoves(defenderEntry),
+                  useRunAndBunAi: input.useRunAndBunAi,
+                  safety: input.safety,
+                  initialHpDistribution: state.hpDistributions,
+                  simulationHistory: state.results.length
+                    ? {
+                        generation,
+                        attacker: findEntry(input.attackerRoster, state.leadId)!
+                          .combatant,
+                        defender: opponent.combatant,
+                        field: input.field,
+                        actions: state.actions,
+                        attackerRoster: input.attackerRoster,
+                        defenderRoster: input.defenderRoster,
+                        attackerRosterId: state.leadId,
+                        defenderRosterId: input.defenderRosterId,
+                        initialPartyState: input.initialPartyState,
+                      }
+                    : undefined,
+                },
+                {
+                  actions: responseActions.slice(1),
+                  results: branch.results.slice(state.actions.length + 1),
+                  sleepServed: false,
+                  setupUsed: 0,
+                  statusUsed: false,
+                },
+                entry.id,
+              );
+              branch.hpDistributions = new Map([
+                ...branch.hpDistributions,
+                [entry.id, switchRisk.hpDistribution],
+              ]);
+              branch.faintProbability =
+                1 -
+                [...branch.hpDistributions.values()].reduce(
+                  (survival, distribution) =>
+                    survival * (1 - (distribution.get(0) ?? 0)),
+                  1,
+                );
               const unsafe =
                 branch.fainted.has(entry.id) ||
                 (strict &&
@@ -1076,9 +1329,6 @@ export function buildFullAutoPlanAtSafety(
           ) {
             rejectionReason =
               'Rejected by the strict safety setting because some roll faints the party member.';
-          } else if (!rejectionReason && trial.fainted.has(state.defenderId)) {
-            rejectionReason =
-              'The switch action already defeats the active opponent.';
           }
         }
         if (rejectionReason) {
@@ -1097,6 +1347,65 @@ export function buildFullAutoPlanAtSafety(
           continue;
         }
 
+        if (switching && trial.fainted.has(state.defenderId)) {
+          if (searchBudget.remaining <= 0) {
+            nodeBudgetReached = true;
+            break stateExpansion;
+          }
+          searchBudget.remaining--;
+          expanded.push({
+            ...trial,
+            conditionalPlan: switchResponsePlan
+              ? state.conditionalPlan
+                ? appendConditionalContinuation(
+                    state.conditionalPlan,
+                    switchResponsePlan,
+                  )
+                : switchResponsePlan
+              : trial.conditionalPlan,
+          });
+          generated = true;
+          continue;
+        }
+
+        const responsesAfterSwitch =
+          switching && !attackerFainted ? defenderMovesFor(trial) : [];
+        const changesPredictedMove =
+          switching &&
+          !attackerFainted &&
+          (responsesAfterSwitch.length !== responsesBeforeSwitch.length ||
+            responsesAfterSwitch.some(
+              (move) =>
+                !responsesBeforeSwitch.some(
+                  (before) => before.name === move.name,
+                ),
+            ));
+        if (changesPredictedMove && searchBudget.remaining > 0) {
+          searchBudget.remaining--;
+          const pivot = {
+            ...trial,
+            conditionalPlan: switchResponsePlan
+              ? state.conditionalPlan
+                ? appendConditionalContinuation(
+                    state.conditionalPlan,
+                    switchResponsePlan,
+                  )
+                : switchResponsePlan
+              : trial.conditionalPlan,
+          };
+          const trace = recordDecision(
+            decisionTrace,
+            `matchup against ${defenderEntry.label}`,
+            `${entry.label} (${entry.id}) (switch); reconsider opponent move`,
+            0,
+            pivot.hp.get(entry.id),
+            'considered',
+            'Retained as a switch-only state so another switch can be considered.',
+          );
+          expanded.push(pivot);
+          if (trace) stateTraces.set(pivot, trace);
+          generated = true;
+        }
         const attackerSnapshot = snapshot(entry, trial);
         const defenderSnapshot = snapshot(defenderEntry, trial);
         const previousChoiceMove =
@@ -1128,6 +1437,7 @@ export function buildFullAutoPlanAtSafety(
             defenderMoves: entryMoves(defenderEntry),
             useRunAndBunAi: input.useRunAndBunAi,
             safety: input.safety,
+            preferRemainingHp: false,
             attackerFirstTurnOut: trial.attackerFirstTurnOut,
             defenderFirstTurnOut: trial.defenderFirstTurnOut,
             attackerLockedMove:
@@ -1136,7 +1446,7 @@ export function buildFullAutoPlanAtSafety(
                 : undefined,
             initialPartyState:
               trial.actions.length === 0 ? input.initialPartyState : undefined,
-            initialHpDistribution: state.hpDistributions,
+            initialHpDistribution: trial.hpDistributions,
             simulationHistory: history.length
               ? {
                   generation,

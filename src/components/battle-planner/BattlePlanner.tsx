@@ -37,6 +37,7 @@ import {
   type AutoPlanSafety,
   type FullAutoPlanInput,
 } from 'adapters/autoPlan';
+import { DEFAULT_FULL_PLAN_SEARCH_NODES } from 'adapters/autoPlan/autoPlanSettings';
 import type {
   AutoPlanResult as GreedyAutoPlanResult,
   FullAutoPlanInput as GreedyFullAutoPlanInput,
@@ -376,6 +377,13 @@ export default function BattlePlanner({
   const [autoPlanSafety, setAutoPlanSafety] =
     useState<AutoPlanSafety>('no-death');
   const [autoPlanWidth, setAutoPlanWidth] = useState(3);
+  const [counterCandidateLimit, setCounterCandidateLimit] = useState(3);
+  const [searchBudgetInput, setSearchBudgetInput] = useState(
+    String(DEFAULT_FULL_PLAN_SEARCH_NODES),
+  );
+  const searchNodeBudget = Number(searchBudgetInput);
+  const validSearchBudget =
+    Number.isSafeInteger(searchNodeBudget) && searchNodeBudget > 0;
   const [showAutoPlanSettings, setShowAutoPlanSettings] = useState(false);
   const [autoPlanProgress, setAutoPlanProgress] = useState<
     AutoPlanProgress & { finished: boolean }
@@ -524,6 +532,8 @@ export default function BattlePlanner({
     safety: autoPlanSafety,
     availableItems: inventory,
     beamWidth: autoPlanWidth,
+    counterCandidateLimit,
+    searchNodeBudget,
   };
   const planKey = JSON.stringify([autoPlanInput, actions]);
   const greedyComparisonRunning =
@@ -817,6 +827,7 @@ export default function BattlePlanner({
 
   // Plans the whole battle: best lead, held items, switches and the AI's predicted replacements.
   const runFullAutoPlan = (continueFromHere = false) => {
+    if (!validSearchBudget) return;
     if (!continueFromHere && !confirmReplace()) return;
     setShowAutoPlanSettings(false);
     if (
@@ -1840,6 +1851,34 @@ export default function BattlePlanner({
             <div className="mb-3">
               <label
                 className="form-label fw-semibold"
+                htmlFor="auto-plan-candidates"
+              >
+                Counter candidates per opponent
+              </label>
+              <select
+                id="auto-plan-candidates"
+                className="form-select"
+                value={counterCandidateLimit}
+                onChange={(event) =>
+                  setCounterCandidateLimit(Number(event.target.value))
+                }
+              >
+                {Array.from({ length: 10 }, (_, index) => index + 1).map(
+                  (count) => (
+                    <option key={count} value={count}>
+                      {count}
+                    </option>
+                  ),
+                )}
+              </select>
+              <p className="form-text mb-0">
+                The planner tries this many counters first, then considers other
+                candidates if needed. More candidates can take longer.
+              </p>
+            </div>
+            <div className="mb-3">
+              <label
+                className="form-label fw-semibold"
                 htmlFor="auto-plan-width"
               >
                 Search width
@@ -1860,6 +1899,36 @@ export default function BattlePlanner({
               <p className="form-text mb-0">
                 Wider searches consider more battle states and can take longer.
               </p>
+            </div>
+            <div className="mb-3">
+              <label
+                className="form-label fw-semibold"
+                htmlFor="auto-plan-budget"
+              >
+                Search budget (nodes)
+              </label>
+              <input
+                id="auto-plan-budget"
+                className="form-control"
+                type="number"
+                min={1}
+                max={Number.MAX_SAFE_INTEGER}
+                step={1}
+                value={searchBudgetInput}
+                onChange={(event) => setSearchBudgetInput(event.target.value)}
+                aria-invalid={!validSearchBudget}
+                aria-describedby="auto-plan-budget-help"
+              />
+              <p id="auto-plan-budget-help" className="form-text mb-0">
+                Maximum nodes for a full-width search. Larger budgets can take
+                longer. Narrower searches and item trials use smaller limits;
+                conditional branches share each search&apos;s limit.
+              </p>
+              {!validSearchBudget && (
+                <p className="text-danger mb-0" role="alert">
+                  Enter a positive whole number for the search budget.
+                </p>
+              )}
             </div>
             <div>
               <label
@@ -1899,6 +1968,7 @@ export default function BattlePlanner({
               disabled={
                 autoPlanRunning ||
                 greedyComparisonRunning ||
+                !validSearchBudget ||
                 actions.length === 0
               }
             >
@@ -1908,7 +1978,9 @@ export default function BattlePlanner({
               type="button"
               className="btn btn-primary"
               onClick={() => runFullAutoPlan()}
-              disabled={autoPlanRunning || greedyComparisonRunning}
+              disabled={
+                autoPlanRunning || greedyComparisonRunning || !validSearchBudget
+              }
             >
               Auto plan battle
             </button>

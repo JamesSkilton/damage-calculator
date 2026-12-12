@@ -5,10 +5,8 @@ import type {
   AutoPlanSafety,
   FullAutoPlanInput,
 } from './autoPlan.types';
-import {
-  MAX_FULL_PLAN_SEARCH_NODES,
-  buildFullAutoPlanAtSafety,
-} from './autoPlanBattleSearch';
+import { buildFullAutoPlanAtSafety } from './autoPlanBattleSearch';
+import { resolveFullPlanSearchBudget } from './autoPlanSettings';
 import { compareCosts } from './autoPlanCandidates';
 import {
   fullPlanLoadoutReplanLimit,
@@ -62,6 +60,7 @@ export function buildFullAutoPlan(
   onProgress?: (progress: AutoPlanProgress) => void,
   onCandidate?: (plan: AutoPlanResult) => void,
 ): AutoPlanResult {
+  const searchNodeBudget = resolveFullPlanSearchBudget(input.searchNodeBudget);
   const requested = input.safety ?? 'any';
   const requestedTiers: AutoPlanSafety[] =
     requested === 'crit-safe'
@@ -89,7 +88,7 @@ export function buildFullAutoPlan(
   report('Preparing search');
   const minimumNodeBudget = Math.max(
     1,
-    Math.floor(MAX_FULL_PLAN_SEARCH_NODES / beamWidths.length),
+    Math.floor(searchNodeBudget / beamWidths.length),
   );
   let last: AutoPlanResult | undefined;
   let bestIncomplete: AutoPlanResult | undefined;
@@ -111,7 +110,9 @@ export function buildFullAutoPlan(
       const planInput = { ...input, safety: tier, beamWidth: width };
       const nodeBudget = Math.max(
         minimumNodeBudget,
-        Math.floor((MAX_FULL_PLAN_SEARCH_NODES * width) / requestedWidth),
+        width === requestedWidth
+          ? searchNodeBudget
+          : Math.floor((searchNodeBudget / requestedWidth) * width),
       );
       const reportStage = (stage: string) =>
         report(`${safetyTierLabel(tier)}, search width ${width}: ${stage}`);
@@ -221,6 +222,7 @@ export async function buildFullAutoPlanParallel(
   onCandidate?: (plan: AutoPlanResult) => void,
   onFallback?: (reason: string) => void,
 ): Promise<AutoPlanResult> {
+  const searchNodeBudget = resolveFullPlanSearchBudget(input.searchNodeBudget);
   const requested = input.safety ?? 'any';
   const requestedTiers: AutoPlanSafety[] =
     requested === 'crit-safe'
@@ -249,7 +251,7 @@ export async function buildFullAutoPlanParallel(
   report('Preparing search');
   const minimumNodeBudget = Math.max(
     1,
-    Math.floor(MAX_FULL_PLAN_SEARCH_NODES / beamWidths.length),
+    Math.floor(searchNodeBudget / beamWidths.length),
   );
   let last: AutoPlanResult | undefined;
   let bestIncomplete: AutoPlanResult | undefined;
@@ -271,7 +273,9 @@ export async function buildFullAutoPlanParallel(
       const planInput = { ...input, safety: tier, beamWidth: width };
       const nodeBudget = Math.max(
         minimumNodeBudget,
-        Math.floor((MAX_FULL_PLAN_SEARCH_NODES * width) / requestedWidth),
+        width === requestedWidth
+          ? searchNodeBudget
+          : Math.floor((searchNodeBudget / requestedWidth) * width),
       );
       const reportStage = (stage: string) =>
         report(`${safetyTierLabel(tier)}, search width ${width}: ${stage}`);
