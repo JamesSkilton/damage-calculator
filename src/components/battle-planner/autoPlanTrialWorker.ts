@@ -3,6 +3,7 @@
 import { buildFullAutoPlanAtSafety } from 'adapters/autoPlan/autoPlanBattleSearch';
 import {
   fullPlanItemChoices,
+  fullPlanSearchNodes,
   fullPlanSearchCosts,
 } from 'adapters/autoPlan/autoPlanResultMetadata';
 import { setAutoPlanActionIdNamespace } from 'adapters/autoPlan/autoPlanActions';
@@ -41,6 +42,7 @@ scope.onmessage = (event: MessageEvent<AutoPlanTrialWorkerRequest>) => {
       sequence: request.sequence,
       plan,
       searchCost: fullPlanSearchCosts.get(plan),
+      searchNodes: fullPlanSearchNodes.get(plan),
       itemChoices: choices ? serializeItemLoadoutChoices(choices) : undefined,
     } satisfies AutoPlanTrialWorkerMessage);
   } catch (error) {

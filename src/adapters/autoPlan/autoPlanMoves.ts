@@ -72,6 +72,12 @@ const TYPE_BOOST_ITEMS: Record<string, string> = {
   Fairy: 'Fairy Feather',
 };
 
+export function typeBoostItemType(item: string): string | undefined {
+  return Object.entries(TYPE_BOOST_ITEMS).find(
+    ([, itemName]) => toID(itemName) === toID(item),
+  )?.[0];
+}
+
 export function moveTypeBoostItems(
   generation: BattleGeneration,
   moveNames: readonly string[],

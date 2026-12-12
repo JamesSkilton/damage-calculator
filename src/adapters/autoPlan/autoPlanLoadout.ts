@@ -1,3 +1,4 @@
+import { Generations } from 'calc-runtime/core/data/index';
 import { toID } from 'calc-runtime/core/util';
 import { buildBattlePlanResults } from '../battlePlan';
 import type { BattlePlanRosterEntry } from 'domain/battlePlan';
@@ -21,6 +22,7 @@ import {
   getCandidateItems,
   moveTypeBoostItems,
   splitMoves,
+  typeBoostItemType,
 } from './autoPlanMoves';
 import { searchWithItem } from './autoPlanTactical';
 import { statusBerryFilter } from './autoPlanStatusItems';
@@ -29,10 +31,49 @@ import { lowestTraceHp, recordDecision } from './autoPlanTrace';
 import {
   fullPlanItemChoices,
   fullPlanLoadoutBudgetReached,
+  fullPlanSearchNodes,
   fullPlanSearchCosts,
 } from './autoPlanResultMetadata';
 
 const MAX_LOADOUT_REPLANS = 12;
+const DYNAMIC_MOVE_TYPES = new Set([
+  'aurawheel',
+  'electrify',
+  'hiddenpower',
+  'iondeluge',
+  'ivycudgel',
+  'judgment',
+  'multiattack',
+  'naturepower',
+  'naturalgift',
+  'ragingbull',
+  'revelationdance',
+  'terastarstorm',
+  'techoblast',
+  'technoblast',
+  'terablast',
+  'terrainpulse',
+  'weatherball',
+]);
+const ITEM_SENSITIVE_MOVES = new Set([
+  'acrobatics',
+  'bestow',
+  'bugbite',
+  'corrosivegas',
+  'covet',
+  'embargo',
+  'fling',
+  'incinerate',
+  'knockoff',
+  'magicroom',
+  'poltergeist',
+  'pluck',
+  'recycle',
+  'switcheroo',
+  'teatime',
+  'thief',
+  'trick',
+]);
 
 type ItemBenefit = readonly [
   completedMatchups: number,
@@ -342,6 +383,7 @@ export interface FullBattleLoadoutTrial {
   sequence: number;
   assignment: ReadonlyMap<string, string | undefined>;
   option: string;
+  screeningProposal?: string;
 }
 
 export interface FullBattleLoadoutRejection {
@@ -359,7 +401,9 @@ export interface PreparedFullBattleLoadout {
   maxReplans: number;
   budgetReached: boolean;
   state: {
+    baseline: AutoPlanResult;
     best: AutoPlanResult;
+    searchedNodes: number;
     trace: AutoPlanDecisionTraceEntry[];
     selectedTrace?: AutoPlanDecisionTraceEntry;
   };
@@ -375,7 +419,9 @@ export function prepareFullBattleLoadout(
   const choices = fullPlanItemChoices.get(baseline);
   const operations: FullBattleLoadoutOperation[] = [];
   const state = {
+    baseline,
     best: baseline,
+    searchedNodes: fullPlanSearchNodes.get(baseline) ?? 0,
     trace: [] as AutoPlanDecisionTraceEntry[],
     selectedTrace: undefined as AutoPlanDecisionTraceEntry | undefined,
   };
@@ -461,8 +507,9 @@ export function prepareFullBattleLoadout(
   };
   const visited = new Set<string>();
   const initialAssignment = new Map(Object.entries(baseline.itemChanges));
+  const initialKey = assignmentKey(initialAssignment);
   const pending = [initialAssignment];
-  visited.add(assignmentKey(initialAssignment));
+  visited.add(initialKey);
   let replans = 0;
   let budgetReached = false;
   const eligible = roster.filter(
@@ -474,6 +521,7 @@ export function prepareFullBattleLoadout(
   const tryAssignment = (
     assignment: ReadonlyMap<string, string | undefined>,
     option: string,
+    parent: ReadonlyMap<string, string | undefined>,
   ) => {
     const key = assignmentKey(assignment);
     if (visited.has(key)) return;
@@ -487,11 +535,21 @@ export function prepareFullBattleLoadout(
     }
     visited.add(key);
     replans += 1;
+    const screeningProposal =
+      input.shadowLoadoutScreening && assignmentKey(parent) === initialKey
+        ? describeNoOpLoadoutChange(
+            input,
+            roster,
+            initialAssignment,
+            assignment,
+          )
+        : undefined;
     operations.push({
       type: 'trial',
       sequence: replans,
       assignment: new Map(assignment),
       option,
+      screeningProposal,
     });
     pending.push(new Map(assignment));
   };
@@ -527,7 +585,11 @@ export function prepareFullBattleLoadout(
           visited.has(assignmentKey(trialAssignment)))
       )
         continue;
-      tryAssignment(trialAssignment, `${entry.label}: ${item ?? 'no item'}`);
+      tryAssignment(
+        trialAssignment,
+        `${entry.label}: ${item ?? 'no item'}`,
+        assignment,
+      );
       if (budgetReached || firstAvailableOnly) break;
     }
   };
@@ -561,7 +623,8 @@ export function prepareFullBattleLoadout(
       assignment = next;
       added++;
     }
-    if (added > 1) tryAssignment(assignment, `Shared ${item} loadout`);
+    if (added > 1)
+      tryAssignment(assignment, `Shared ${item} loadout`, initialAssignment);
     if (budgetReached) break;
   }
   while (pending.length && !budgetReached) {
@@ -673,6 +736,45 @@ export function createFullBattleLoadoutReducer(
       }
       if (!trial) throw new Error('A loadout trial result is required.');
       callbacks.onSearchCompleted?.();
+      state.searchedNodes += fullPlanSearchNodes.get(trial) ?? 0;
+      if (operation.screeningProposal) {
+        const objectiveChanged = compareItemTrials(trial, state.baseline) !== 0;
+        const behaviorChanged =
+          planBehaviorSignature(trial) !==
+          planBehaviorSignature(state.baseline);
+        const loadoutChanged =
+          JSON.stringify([trial.attackerItem, trial.itemChanges]) !==
+          JSON.stringify([
+            state.baseline.attackerItem,
+            state.baseline.itemChanges,
+          ]);
+        const objectiveDifferences = [
+          JSON.stringify(fullPlanSearchCosts.get(trial)) !==
+          JSON.stringify(fullPlanSearchCosts.get(state.baseline))
+            ? 'whole-battle cost'
+            : undefined,
+          itemPreference(trial) !== itemPreference(state.baseline)
+            ? 'item preference'
+            : undefined,
+          trial.turns !== state.baseline.turns ? 'turn count' : undefined,
+          trial.outcome !== state.baseline.outcome ||
+          JSON.stringify(trial.remainingOpponentIds) !==
+            JSON.stringify(state.baseline.remainingOpponentIds)
+            ? 'completion or remaining opponents'
+            : undefined,
+        ].filter(
+          (difference): difference is string => difference !== undefined,
+        );
+        recordDecision(
+          state.trace,
+          'whole-battle item screening',
+          operation.option,
+          (trial.estimatedFaintProbability ?? 0) * 1_000_000 + trial.turns,
+          lowestTraceHp(trial.decisionTrace),
+          'considered',
+          `Shadow proposal: ${operation.screeningProposal}. Representative: baseline loadout. The trial still ran; its full-search objective ${objectiveChanged ? `changed (${objectiveDifferences.join(', ') || 'tie-break'})` : 'matched'} the representative, battle behavior ${behaviorChanged ? 'changed' : 'matched'}, and item allocation ${loadoutChanged ? 'changed' : 'matched'}.`,
+        );
+      }
       const improves = compareItemTrials(trial, state.best) < 0;
       const traceEntry = recordDecision(
         state.trace,
@@ -703,6 +805,7 @@ export function createFullBattleLoadoutReducer(
       };
       const cost = fullPlanSearchCosts.get(state.best);
       if (cost) fullPlanSearchCosts.set(result, cost);
+      fullPlanSearchNodes.set(result, state.searchedNodes);
       fullPlanItemChoices.set(
         result,
         fullPlanItemChoices.get(state.best) ?? choices,
@@ -712,6 +815,122 @@ export function createFullBattleLoadoutReducer(
       return result;
     },
   };
+}
+
+function planBehaviorSignature(plan: AutoPlanResult): string {
+  return JSON.stringify(
+    {
+      outcome: plan.outcome,
+      turns: plan.turns,
+      actions: plan.actions.filter(
+        (action) => action.type !== 'state' || !('itemChanges' in action),
+      ),
+      startingAttackerId: plan.startingAttackerId,
+      safetyTierAchieved: plan.safetyTierAchieved,
+      remainingOpponentIds: plan.remainingOpponentIds,
+      riskSources: plan.riskSources,
+      estimatedFaintProbability: plan.estimatedFaintProbability,
+      lowestSimulatedHp: lowestTraceHp(plan.decisionTrace),
+      conditionalPlan: plan.conditionalPlan,
+    },
+    (key, value: unknown) => (key === 'id' ? undefined : value),
+  );
+}
+
+function describeNoOpLoadoutChange(
+  input: FullAutoPlanInput,
+  roster: readonly BattlePlanRosterEntry[],
+  representative: ReadonlyMap<string, string | undefined>,
+  candidate: ReadonlyMap<string, string | undefined>,
+): string | undefined {
+  if (
+    input.initialPartyState ||
+    input.continuationActions !== undefined ||
+    input.allowContinuationSetupChanges ||
+    input.useRunAndBunAi ||
+    input.futureDefenderRoster?.length
+  )
+    return undefined;
+  if (!hasNeutralField(input.field, input.generation)) return undefined;
+
+  const itemOn = (
+    assignment: ReadonlyMap<string, string | undefined>,
+    entry: BattlePlanRosterEntry,
+  ) =>
+    assignment.has(entry.id) ? assignment.get(entry.id) : entry.combatant.item;
+  const changes = roster.flatMap((entry) => {
+    const before = itemOn(representative, entry);
+    const after = itemOn(candidate, entry);
+    return before === after ? [] : [{ entry, before, after }];
+  });
+  if (changes.length !== 1) return undefined;
+  const change = changes[0]!;
+  if (change.before !== undefined || !change.after) return undefined;
+  const boostedType = typeBoostItemType(change.after);
+  if (!boostedType) return undefined;
+  const generationData = Generations.get(input.generation);
+  if (!generationData.items.get(toID(change.after))) return undefined;
+
+  const relevantEntries = [...input.attackerRoster, ...input.defenderRoster];
+  if (
+    relevantEntries.some(
+      (entry) =>
+        entry.combatant.ability?.trim() ||
+        entry.combatant.isTerastallized ||
+        entry.combatant.teratype,
+    )
+  )
+    return undefined;
+  for (const entry of relevantEntries) {
+    for (const move of entryMoves(entry)) {
+      const moveId = toID(move.name);
+      const data = generationData.moves.get(moveId);
+      if (
+        !data ||
+        DYNAMIC_MOVE_TYPES.has(moveId) ||
+        ITEM_SENSITIVE_MOVES.has(moveId) ||
+        moveId.startsWith('hiddenpower')
+      )
+        return undefined;
+      if (
+        entry.id === change.entry.id &&
+        data.category !== 'Status' &&
+        data.type === boostedType
+      )
+        return undefined;
+    }
+  }
+  return `adding ${change.after} to ${change.entry.label} cannot boost any entered static move type in the current rosters`;
+}
+
+function hasNeutralField(
+  field: FullAutoPlanInput['field'],
+  expectedGeneration: FullAutoPlanInput['generation'],
+): boolean {
+  const {
+    generation: fieldGeneration,
+    gameType,
+    moveBasePowers,
+    weather,
+    terrain,
+    attackerSide,
+    defenderSide,
+    ...fieldFlags
+  } = field;
+  const isNeutralSide = (side: typeof attackerSide) =>
+    Object.values(side).every(
+      (value) => value === false || value === 0 || value === undefined,
+    );
+  return (
+    fieldGeneration === expectedGeneration &&
+    gameType === 'Singles' &&
+    !moveBasePowers &&
+    weather === undefined &&
+    terrain === undefined &&
+    Object.values(fieldFlags).every((value) => value === false) &&
+    isNeutralSide(attackerSide) &&
+    isNeutralSide(defenderSide)
+  );
 }
 
 /** Ranks item choices per Pokémon before whole-battle loadout trials. */

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AutoPlanResult, FullAutoPlanInput } from 'adapters/autoPlan';
 import type { FullBattleLoadoutTrial } from 'adapters/autoPlan/autoPlanLoadout';
+import { fullPlanSearchNodes } from 'adapters/autoPlan/autoPlanResultMetadata';
 import { createAutoPlanTrialPool } from './autoPlanTrialPool';
 import type {
   AutoPlanTrialWorkerMessage,
@@ -68,6 +69,7 @@ class MockTrialWorker {
               sequence: request.sequence,
               plan: emptyPlan,
               searchCost: [0, 0, 0, 0, 0, 0, 0],
+              searchNodes: request.sequence,
               itemChoices: [],
             },
           } as unknown as MessageEvent<AutoPlanTrialWorkerMessage>);
@@ -89,6 +91,7 @@ class MockTrialWorker {
             sequence: request.sequence,
             plan: emptyPlan,
             searchCost: [0, 0, 0, 0, 0, 0, 0],
+            searchNodes: request.sequence,
             itemChoices: [],
           },
         } as unknown as MessageEvent<AutoPlanTrialWorkerMessage>);
@@ -168,6 +171,7 @@ describe('auto-plan item-trial worker pool', () => {
     expect(MockTrialWorker.thirdDispatchedBeforeFirstFinished).toBe(false);
     expect(batch.committed).toEqual([1, 2, 3, 4]);
     expect(batch.onOrderedResult).toHaveBeenCalledTimes(4);
+    expect(fullPlanSearchNodes.get(emptyPlan)).toBe(4);
     expect(batch.evaluateTrial).not.toHaveBeenCalled();
     expect(MockTrialWorker.workers).toHaveLength(2);
     expect(MockTrialWorker.workers.every((worker) => worker.terminated)).toBe(

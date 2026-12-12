@@ -2159,6 +2159,231 @@ describe('buildFullAutoPlan', () => {
   });
 
   describe('whole-battle item search', () => {
+    it('records conservative unused-type booster proposals in shadow mode without skipping searches', () => {
+      const base = createInput(['Thunderbolt'], ['Tackle']);
+      const attackerRoster = base.attackerRoster.map((entry) => ({
+        ...entry,
+        combatant: {
+          ...entry.combatant,
+          ability: undefined,
+          item: undefined,
+          teratype: undefined,
+        },
+      }));
+      const defenderRoster = base.defenderRoster.map((entry) => ({
+        ...entry,
+        combatant: {
+          ...entry.combatant,
+          ability: undefined,
+          item: undefined,
+          teratype: undefined,
+        },
+      }));
+      const input = {
+        ...base,
+        attackerRoster,
+        defenderRoster,
+        attacker: attackerRoster[0]!.combatant,
+        defender: defenderRoster[0]!.combatant,
+        beamWidth: 1,
+        availableItems: [{ name: 'Silk Scarf', quantity: 1 }],
+      };
+
+      const baseline = buildFullAutoPlan(input);
+      const shadow = buildFullAutoPlan({
+        ...input,
+        shadowLoadoutScreening: true,
+      });
+      const screening = shadow.decisionTrace?.filter(
+        (entry) => entry.decision === 'whole-battle item screening',
+      );
+      const allocations = shadow.decisionTrace?.filter(
+        (entry) => entry.decision === 'whole-battle item allocation',
+      );
+
+      expect(summarizePlan(shadow)).toEqual(summarizePlan(baseline));
+      expect(
+        baseline.decisionTrace?.some(
+          (entry) => entry.decision === 'whole-battle item screening',
+        ),
+      ).toBe(false);
+      expect(screening).toEqual([
+        expect.objectContaining({
+          option: 'Attacker: Silk Scarf',
+          status: 'considered',
+          reason: expect.stringContaining(
+            'Representative: baseline loadout. The trial still ran',
+          ),
+        }),
+      ]);
+      expect(allocations).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ option: 'Attacker: Silk Scarf' }),
+        ]),
+      );
+    });
+
+    it.each([
+      {
+        name: 'a matching attack type',
+        move: 'Tackle',
+        item: 'Silk Scarf',
+        ability: undefined,
+        future: false,
+      },
+      {
+        name: 'a move with a dynamic type',
+        move: 'Weather Ball',
+        item: 'Charcoal',
+        ability: undefined,
+        future: false,
+      },
+      {
+        name: 'an item-dependent move',
+        move: 'Fling',
+        item: 'Silk Scarf',
+        ability: undefined,
+        future: false,
+      },
+      {
+        name: 'an item-sensitive damage move',
+        move: 'Acrobatics',
+        item: 'Silk Scarf',
+        ability: undefined,
+        future: false,
+      },
+      {
+        name: 'a berry-consuming move',
+        move: 'Bug Bite',
+        item: 'Silk Scarf',
+        ability: undefined,
+        future: false,
+      },
+      {
+        name: 'an item-sensitive ability',
+        move: 'Thunderbolt',
+        item: 'Silk Scarf',
+        ability: 'Static',
+        future: false,
+      },
+      {
+        name: 'a future opponent',
+        move: 'Thunderbolt',
+        item: 'Silk Scarf',
+        ability: undefined,
+        future: true,
+      },
+      {
+        name: 'a Choice lock and speed effect',
+        move: 'Tackle',
+        item: 'Choice Scarf',
+        ability: undefined,
+        future: false,
+      },
+      {
+        name: 'mid-battle healing',
+        move: 'Thunderbolt',
+        item: 'Oran Berry',
+        ability: undefined,
+        future: false,
+      },
+      {
+        name: 'a status-curing berry',
+        move: 'Thunderbolt',
+        item: 'Chesto Berry',
+        ability: undefined,
+        future: false,
+      },
+      {
+        name: 'residual field conditions',
+        move: 'Thunderbolt',
+        item: 'Silk Scarf',
+        ability: undefined,
+        future: false,
+        weather: 'Rain' as const,
+      },
+      {
+        name: 'switch-in hazards',
+        move: 'Thunderbolt',
+        item: 'Silk Scarf',
+        ability: undefined,
+        future: false,
+        hazards: true,
+      },
+      {
+        name: 'a fixed continuation',
+        move: 'Thunderbolt',
+        item: 'Silk Scarf',
+        ability: undefined,
+        future: false,
+        continuation: 'fixed' as const,
+      },
+      {
+        name: 'an adjustable continuation',
+        move: 'Thunderbolt',
+        item: 'Silk Scarf',
+        ability: undefined,
+        future: false,
+        continuation: 'adjustable' as const,
+      },
+    ])(
+      'does not propose screening with $name',
+      ({
+        move: moveName,
+        item,
+        ability,
+        future,
+        weather,
+        hazards,
+        continuation,
+      }) => {
+        const base = createInput([moveName], ['Tackle']);
+        const input = {
+          ...base,
+          field: weather
+            ? { ...base.field, weather }
+            : hazards
+              ? {
+                  ...base.field,
+                  attackerSide: { ...base.field.attackerSide, spikes: 1 },
+                }
+              : base.field,
+          attackerRoster: base.attackerRoster.map((entry) => ({
+            ...entry,
+            combatant: {
+              ...entry.combatant,
+              ability,
+              item: undefined,
+              teratype: undefined,
+            },
+          })),
+          defenderRoster: base.defenderRoster.map((entry) => ({
+            ...entry,
+            combatant: {
+              ...entry.combatant,
+              ability: undefined,
+              item: undefined,
+              teratype: undefined,
+            },
+          })),
+          availableItems: [{ name: item, quantity: 1 }],
+          futureDefenderRoster: future ? base.defenderRoster : undefined,
+          continuationActions: continuation ? [] : undefined,
+          allowContinuationSetupChanges: continuation === 'adjustable',
+          beamWidth: 1,
+          shadowLoadoutScreening: true,
+        };
+
+        const plan = buildFullAutoPlan(input);
+
+        expect(
+          plan.decisionTrace?.some(
+            (entry) => entry.decision === 'whole-battle item screening',
+          ),
+        ).toBe(false);
+      },
+    );
+
     it('tries the damage item where it changes the matchup first without dropping other trials', () => {
       const original = camperGavi.attackerRoster[0];
       const opponent = camperGavi.defenderRoster[0];
@@ -2462,7 +2687,10 @@ describe('buildFullAutoPlan', () => {
     });
 
     it('keeps individual item trials available for a combined loadout', () => {
-      const input = itemBattle('Tackle', 108, undefined, 2);
+      const input = {
+        ...itemBattle('Tackle', 108, undefined, 2),
+        shadowLoadoutScreening: true,
+      };
       for (const id of ['a', 'b']) {
         const oneItem = buildFullAutoPlanAtSafety(
           input,
@@ -2478,6 +2706,11 @@ describe('buildFullAutoPlan', () => {
         a: 'Silk Scarf',
         b: 'Silk Scarf',
       });
+      expect(
+        plan.decisionTrace?.some(
+          (entry) => entry.decision === 'whole-battle item screening',
+        ),
+      ).toBe(false);
       expectVictory(input, plan);
     });
 
@@ -2503,10 +2736,18 @@ describe('buildFullAutoPlan', () => {
     });
 
     it('transfers an existing item when the bag has no spare', () => {
-      const input = itemBattle('Karate Chop', 85, 'Silk Scarf', 0);
+      const input = {
+        ...itemBattle('Karate Chop', 85, 'Silk Scarf', 0),
+        shadowLoadoutScreening: true,
+      };
       const plan = buildFullAutoPlan(input);
       expect(plan.safetyTierAchieved).toBe('no-death');
       expect(plan.itemChanges).toEqual({ a: undefined, b: 'Silk Scarf' });
+      expect(
+        plan.decisionTrace?.some(
+          (entry) => entry.decision === 'whole-battle item screening',
+        ),
+      ).toBe(false);
       expectVictory(input, plan);
     });
   });

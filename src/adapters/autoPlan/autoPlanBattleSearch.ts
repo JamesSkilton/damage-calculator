@@ -78,6 +78,7 @@ import {
 import { planSegment } from './autoPlanTactical';
 import { recordDecision } from './autoPlanTrace';
 import { resolveFullPlanSearchBudget } from './autoPlanSettings';
+import { fullPlanSearchNodes } from './autoPlanResultMetadata';
 
 interface FullPlanSearchBudget {
   remaining: number;
@@ -152,7 +153,8 @@ export function buildFullAutoPlanAtSafety(
     : 3;
   const budget = sharedBudget ?? { remaining: searchNodeBudget };
   if (input.attackerRoster.length <= limit || budget.remaining < 2) {
-    return searchFullBattleAtSafety(
+    const remainingBefore = budget.remaining;
+    const result = searchFullBattleAtSafety(
       input,
       searchNodeBudget,
       loadoutOverride,
@@ -162,8 +164,11 @@ export function buildFullAutoPlanAtSafety(
       false,
       limit,
     );
+    fullPlanSearchNodes.set(result, remainingBefore - budget.remaining);
+    return result;
   }
 
+  const remainingBefore = budget.remaining;
   const initialBudget = Math.floor(budget.remaining / 2);
   const shortlistBudget = { remaining: initialBudget };
   onProgress?.(`Searching ${limit} counter candidates per opponent`);
@@ -178,8 +183,11 @@ export function buildFullAutoPlanAtSafety(
     limit,
   );
   budget.remaining -= initialBudget - shortlistBudget.remaining;
-  if (shortlisted.outcome !== 'no-ko' || budget.remaining <= 0)
+  const shortlistedNodes = initialBudget - shortlistBudget.remaining;
+  if (shortlisted.outcome !== 'no-ko' || budget.remaining <= 0) {
+    fullPlanSearchNodes.set(shortlisted, remainingBefore - budget.remaining);
     return shortlisted;
+  }
 
   onProgress?.('Expanding counter candidates');
   const expandedBudget = budget.remaining;
@@ -193,6 +201,7 @@ export function buildFullAutoPlanAtSafety(
     false,
     limit,
   );
+  const expandedNodes = expandedBudget - budget.remaining;
   const shortlistRemaining =
     shortlisted.remainingOpponentIds?.length ?? Number.MAX_SAFE_INTEGER;
   const expandedRemaining =
@@ -214,6 +223,7 @@ export function buildFullAutoPlanAtSafety(
   best.notes.push(
     'The initial counter shortlist did not produce a complete plan; the search expanded to other candidates.',
   );
+  fullPlanSearchNodes.set(best, shortlistedNodes + expandedNodes);
   return best;
 }
 

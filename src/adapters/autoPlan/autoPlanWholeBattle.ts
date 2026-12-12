@@ -18,6 +18,7 @@ import { safetyTierLabel, unknownOpponentInfo } from './autoPlanMoves';
 import { getRiskSourcesFromTrace } from './autoPlanNotes';
 import {
   fullPlanLoadoutBudgetReached,
+  fullPlanSearchNodes,
   fullPlanSearchCosts,
 } from './autoPlanResultMetadata';
 import { appendDecisionTrace } from './autoPlanTrace';
@@ -92,6 +93,7 @@ export function buildFullAutoPlan(
   );
   let last: AutoPlanResult | undefined;
   let bestIncomplete: AutoPlanResult | undefined;
+  let searchedNodes = 0;
   const attemptedTrace: AutoPlanDecisionTraceEntry[] = [];
   for (const [tierIndex, tier] of tiers.entries()) {
     let bestForTier: AutoPlanResult | undefined;
@@ -143,6 +145,7 @@ export function buildFullAutoPlan(
               reportStage,
             );
       reportCandidate(plan);
+      searchedNodes += fullPlanSearchNodes.get(plan) ?? 0;
       if (width === requestedWidth) {
         skipped +=
           1 +
@@ -207,6 +210,7 @@ export function buildFullAutoPlan(
               ]),
         ],
       };
+      fullPlanSearchNodes.set(result, searchedNodes);
       skipped += (tiers.length - tierIndex - 1) * checksPerTier;
       report('Search complete');
       return result;
@@ -255,6 +259,7 @@ export async function buildFullAutoPlanParallel(
   );
   let last: AutoPlanResult | undefined;
   let bestIncomplete: AutoPlanResult | undefined;
+  let searchedNodes = 0;
   const attemptedTrace: AutoPlanDecisionTraceEntry[] = [];
   for (const [tierIndex, tier] of tiers.entries()) {
     let bestForTier: AutoPlanResult | undefined;
@@ -311,6 +316,7 @@ export async function buildFullAutoPlanParallel(
               reportStage,
             );
       reportCandidate(plan);
+      searchedNodes += fullPlanSearchNodes.get(plan) ?? 0;
       if (width === requestedWidth) {
         skipped +=
           1 +
@@ -380,6 +386,7 @@ export async function buildFullAutoPlanParallel(
             : []),
         ],
       };
+      fullPlanSearchNodes.set(result, searchedNodes);
       skipped += (tiers.length - tierIndex - 1) * checksPerTier;
       report('Search complete');
       return result;
