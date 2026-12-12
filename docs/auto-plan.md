@@ -14,7 +14,10 @@ locked lead, a future trainer's roster for item lookahead, and entered actions
 when continuing a battle. Pokémon in the Death box are excluded.
 
 The UI defaults to **No deaths on any roll** and **Balanced (width 3)**. The
-lower-level API defaults to `any` risk and width 3 if those options are omitted.
+initial counter shortlist defaults to three candidates per opponent and the
+full-width search budget defaults to 1,500 nodes; both can be changed in the
+Auto plan dialog. The lower-level API defaults to `any` risk, width 3, three
+counter candidates and 1,500 search nodes if those options are omitted.
 Accurate species, stats, HP, abilities, moves, items and field conditions matter:
 the planner cannot account for information it was not given. An empty opponent
 held-item slot means no item, not an unknown item.
@@ -30,11 +33,22 @@ held-item slot means no item, not an unknown item.
    fewest answers is treated as the boss; ties prefer the later roster entry.
    Longer matchups and switch-in damage are estimates, not complete battle
    simulations. The full search simulates switches and continuations separately.
-2. **Choose and expand battle states.** The whole-battle search considers leads,
-   staying in, switching and matchup continuations, carrying simulated HP,
+2. **Choose and expand battle states.** The whole-battle search first tries a
+   configurable number of counter candidates per opponent, prioritizing safe
+   one-hit, two-hit and longer answers. Under Allow risk, damaging candidates
+   without a verified safe answer are also considered. The active Pokémon
+   remains eligible, and if the shortlist does not produce a complete plan,
+   the search expands to other candidates within the search budget. These
+   pairwise estimates guide the search; actual lines must still be simulated
+   with the selected safety setting. The search considers leads, staying in,
+   switching and matchup continuations, carrying simulated HP,
    status, items, boosts and field state forward. A voluntary switch takes a
-   turn and can receive an opponent move. After a KO, Run & Bun mode predicts
-   the next opponent; otherwise the first remaining roster entry is used.
+   turn and can receive an opponent move. When a switch changes the predicted
+   opponent moves, it can also consider switching again to exploit the new
+   prediction. Strict safety settings still check all responses they require;
+   immunity to one predicted move alone does not certify a safe switch.
+   After a KO, Run & Bun mode predicts the next opponent; otherwise the first
+   remaining roster entry is used.
    A party is limited to six Pokémon.
 3. **Search each matchup.** The tactical search simulates damaging moves,
    selected setup moves and supported status moves against opponent responses.
@@ -46,14 +60,15 @@ held-item slot means no item, not an unknown item.
    number of distinct states. Its lexicographic cost prioritizes fewer party
    faints, then estimated faint probability rounded to the nearest percentage
    point, opponents with no safe answer, quality of the best answer, missing
-   backups, backup quality, consumed items, weighted HP loss and turns.
+   backups, backup quality, consumed items and turns.
    It estimates one party of at most six, retaining already committed members
    and greedily filling available slots to improve coverage; this is not an
    exhaustive team selection or a promise that the estimated answers can be
    used in sequence. Fast one-hit counters rank above slower one-hit and
-   two-hit counters; longer estimated answers rank lower. HP loss is weighted
-   by a Pokémon's usefulness against remaining opponents.
-   Wider searches also use an optimistic remaining-turn heuristic and retain
+   two-hit counters; longer estimated answers rank lower. A counter's HP and
+   condition are carried forward when it is used again, rather than imposing
+   a separate remaining-HP target. Wider searches also use an optimistic
+   remaining-turn heuristic and retain
    some diversity between leads and active matchups. Completed wins are
    retained ahead of incomplete states.
 5. **Try held-item assignments.** At the requested width, the planner can
@@ -95,20 +110,27 @@ flowchart TD
 ```
 
 The tactical ranking is separate from the whole-battle cost: it favors a KO,
-then lower estimated faint probability, fewer consumed resources, more
-remaining HP, fewer turns and less opponent HP, in that order. Decision-trace
-`cost` values are diagnostic scores for individual decisions; they are not
+then lower estimated faint probability, fewer consumed resources, fewer turns
+and less opponent HP, in that order. Isolated item estimates still use
+remaining HP when ranking item choices. Decision-trace `cost` values are
+diagnostic scores for individual decisions; they are not
 necessarily the complete ranking tuple.
 
 ### Search limits
 
 The UI offers widths 1, 3 and 10. For width 3 the planner tries widths 1 and 3;
 for width 10 it tries 1, 3 and 10, retaining the best result for the safety
-tier. Each width gets a per-search node budget of `floor(1500 / number of
-widths)` at minimum, increasing in proportion to width up to 1500 nodes for
-the requested width. Conditional continuations share that search's budget,
+tier. Each width gets a per-search node budget of `floor(configured budget /
+number of widths)` at minimum, increasing in proportion to width up to the
+configured budget for the requested width. This budget defaults to 1,500 and
+can be increased in the dialog; higher values can substantially increase
+search time. Conditional continuations share that search's budget,
 with per-branch limits that reserve capacity for other lines.
 Item trials are separate searches using the minimum per-width node budget.
+When the roster exceeds the counter shortlist, the first pass can use up to
+half of that search's node budget; an incomplete result is followed by an
+expanded pass using the remaining budget, including any unused first-pass
+nodes.
 The planner reserves one trial per available move-type boosting item and
 eligible Pokémon, in addition to `min(12, max(4, 2 * roster size))` replans
 for other loadouts. A tactical
@@ -221,7 +243,7 @@ not describe every item trial or every occurrence. The optional full trace
 contains the individual recorded pruning details.
 Width-one lead selection is summarized separately: its cost tuple represents
 incomplete matchup, faint risk plus any boss-reservation penalty, answer-set
-loss, consumed resources, negative remaining HP, turns and remaining opponent
+loss, consumed resources, an unused HP-ranking slot, turns and remaining opponent
 HP, in that order. The selected lead and whether it was locked are recorded.
 
 ## Testing a new idea

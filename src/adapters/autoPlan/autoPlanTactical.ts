@@ -757,9 +757,17 @@ export function searchWithItem(
             found,
             topK,
             input.attacker.item,
+            input.preferRemainingHp,
           );
           found.splice(0, found.length, ...retained);
-          if (isBetter(candidate, best, input.attacker.item)) {
+          if (
+            isBetter(
+              candidate,
+              best,
+              input.attacker.item,
+              input.preferRemainingHp,
+            )
+          ) {
             if (bestTrace) {
               bestTrace.status = 'rejected';
               bestTrace.reason = 'Superseded by a better line in this matchup.';
@@ -858,6 +866,7 @@ export function searchWithItem(
     fallbackCandidate ? [...found, fallbackCandidate] : found,
     topK,
     input.attacker.item,
+    input.preferRemainingHp,
   );
   const retainedCandidates = new Set(candidates);
   if (chipLine) {
@@ -959,7 +968,10 @@ export function planSegment(
         ? 'Scored against this matchup.'
         : 'No viable line with this item.',
     );
-    if (candidate && isBetter(candidate, best, input.attacker.item)) {
+    if (
+      candidate &&
+      isBetter(candidate, best, input.attacker.item, input.preferRemainingHp)
+    ) {
       if (bestItemTrace) {
         bestItemTrace.status = 'rejected';
         bestItemTrace.reason = 'Superseded by a better item and move line.';
@@ -976,7 +988,12 @@ export function planSegment(
         'A better item and move line already exists for this matchup.';
     }
   }
-  const results = topDistinctCandidates(found, topK, input.attacker.item);
+  const results = topDistinctCandidates(
+    found,
+    topK,
+    input.attacker.item,
+    input.preferRemainingHp,
+  );
   if (best && results[0] !== best && bestItemTrace) {
     bestItemTrace.status = 'considered';
     bestItemTrace.reason = 'Retained as an alternate distinct matchup outcome.';

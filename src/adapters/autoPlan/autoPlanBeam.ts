@@ -17,7 +17,6 @@ import {
   usedBattlePartyIds,
   type BattleState,
 } from './autoPlanState';
-import { expectedHpFromDistribution } from './autoPlanHp';
 import { counterQualityFor } from './autoPlanMatchups';
 
 interface BattleStateRetainerOptions {
@@ -38,7 +37,6 @@ interface BattleStateScorerOptions {
     FullAutoPlanInput,
     'attackerRoster' | 'defenderRoster' | 'initialPartyState' | 'safety'
   >;
-  initialHpDistribution: ReadonlyMap<string, AutoPlanHpDistribution>;
   matchupAnalyses: ReadonlyMap<string, MatchupAnalysis>;
   safeAnswersFor: (defenderId: string, state: BattleState) => readonly string[];
   carriedPartyIds: ReadonlySet<string>;
@@ -54,7 +52,6 @@ interface BattleStateRejection {
 export function createBattleStateScorer({
   beamWidth,
   input,
-  initialHpDistribution,
   matchupAnalyses,
   safeAnswersFor,
   carriedPartyIds,
@@ -80,7 +77,6 @@ export function createBattleStateScorer({
       0,
     );
     const remainingOpponents = aliveBattleRoster(input.defenderRoster, state);
-    let weightedHpLost = 0;
     const safeAnswers = new Map(
       remainingOpponents.map((entry) => [
         entry.id,
@@ -160,42 +156,6 @@ export function createBattleStateScorer({
     }
     const { coverage: counterCoverage, cost: coverageCost } =
       coverageFor(party);
-    for (const entry of input.attackerRoster) {
-      if (!party.has(entry.id)) continue;
-      const maxHp = Math.max(
-        0,
-        ...input.defenderRoster.map(
-          (defenderEntry) =>
-            matchupAnalyses.get(`${entry.id}\u0000${defenderEntry.id}`)
-              ?.attackerMaxHp ?? 0,
-        ),
-      );
-      const initialHp = expectedHpFromDistribution(
-        initialHpDistribution.get(entry.id),
-        input.initialPartyState?.[entry.id]?.hp.min ??
-          (entry.combatant.currentHp > 0 ? entry.combatant.currentHp : maxHp),
-      );
-      const currentHp = expectedHpFromDistribution(
-        state.hpDistributions.get(entry.id),
-        state.hp.get(entry.id) ?? initialHp,
-      );
-      const hpLost = Math.max(0, initialHp - currentHp);
-      if (hpLost === 0) continue;
-      let usefulness = 0;
-      for (const defenderEntry of remainingOpponents) {
-        const analysis = matchupAnalyses.get(
-          `${entry.id}\u0000${defenderEntry.id}`,
-        );
-        if (!analysis || analysis.maxDamage <= 0) continue;
-        const answers = (safeAnswers.get(defenderEntry.id) ?? []).filter((id) =>
-          party.has(id),
-        );
-        usefulness += answers.includes(entry.id)
-          ? 1 / Math.max(1, answers.length)
-          : 0.1;
-      }
-      weightedHpLost += hpLost * usefulness;
-    }
     const itemStates = state.results.at(-1)?.items ?? {};
     const resourcesSpent = input.attackerRoster.reduce((count, entry) => {
       const itemState =
@@ -211,7 +171,6 @@ export function createBattleStateScorer({
       Math.round(state.faintProbability * 100) / 100,
       ...coverageCost,
       resourcesSpent,
-      weightedHpLost,
       turns,
     ];
     const result = { cost, estimatedPartyIds: [...party], counterCoverage };
@@ -282,7 +241,6 @@ export function createBattleStateScorer({
       missingBackups,
       backupQualityLoss,
       resourcesSpent,
-      weightedHpLost,
       turns,
     ] = stateCost(state);
     const { estimatedPartyIds, counterCoverage } = scoreState(state);
@@ -300,7 +258,6 @@ export function createBattleStateScorer({
         missingBackups,
         backupQualityLoss,
         resourcesSpent,
-        weightedHpLost,
         turns,
       },
       remainingTurnsHeuristic: remainingTurnsHeuristic(state),

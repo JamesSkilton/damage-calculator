@@ -42,6 +42,8 @@ export interface AutoPlanInput {
   initialPartyState?: BattlePlanPartyState;
   /** HP distributions carried by the whole-battle search. */
   initialHpDistribution?: ReadonlyMap<string, AutoPlanHpDistribution>;
+  /** Prefer remaining HP when ranking isolated matchup lines. Defaults to true. */
+  preferRemainingHp?: boolean;
   /** Also offer a short safe attack line that stops before the knockout so the caller can switch out. */
   allowChip?: boolean;
   /** Replay the battle history before testing this matchup's continuation. */
@@ -69,6 +71,10 @@ export interface FullAutoPlanInput {
   futureDefenderRoster?: readonly BattlePlanRosterEntry[];
   /** Number of distinct whole-battle states to keep between opponent turns. Defaults to 3. */
   beamWidth?: number;
+  /** Initial number of counter candidates per opponent, before expanding the search. Defaults to 3. */
+  counterCandidateLimit?: number;
+  /** Maximum nodes for a full-width whole-battle search. Defaults to 1500. */
+  searchNodeBudget?: number;
   /** Completed actions in the current battle, to retain and continue from. */
   continuationActions?: readonly BattlePlanAction[];
   /** Allow adding party members and assigning items after the entered actions. */
@@ -180,7 +186,6 @@ export interface AutoPlanBeamState {
     missingBackups: number;
     backupQualityLoss: number;
     resourcesSpent: number;
-    weightedHpLost: number;
     turns: number;
   };
   remainingTurnsHeuristic: number;

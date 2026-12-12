@@ -57,7 +57,6 @@ function scorerFor(
   const scorer = createBattleStateScorer({
     beamWidth: 3,
     input,
-    initialHpDistribution: new Map(),
     matchupAnalyses,
     safeAnswersFor: (defenderId, state) =>
       safeAnswersFor(input, matchupAnalyses, defenderId, state),
@@ -87,6 +86,7 @@ it('preserves primary and backup answers without charging for every extra counte
   expect(originalCoverage.counterCoverage).toEqual(
     extraCoverage.counterCoverage,
   );
+  expect(scorer.compareStates(initial, damagedExtra)).toBe(0);
   expect(originalCoverage.cost.missingBackups).toBe(0);
   expect(extraCoverage.cost.missingBackups).toBe(0);
   expect(scorer.describeState(noBackup).cost.missingBackups).toBe(1);

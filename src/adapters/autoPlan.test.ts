@@ -428,7 +428,6 @@ describe('counter estimates', () => {
     const scorer = createBattleStateScorer({
       beamWidth: 3,
       input: battle,
-      initialHpDistribution: new Map(),
       matchupAnalyses,
       safeAnswersFor: () => ['monferno', 'diggersby'],
       carriedPartyIds: new Set(),
@@ -2550,6 +2549,226 @@ describe('buildFullAutoPlan', () => {
   });
 
   describe('conditional whole-battle continuations', () => {
+    it('rejects invalid search budgets in serial and parallel planning', async () => {
+      const input = {
+        ...createInput(['Tackle'], ['Tackle']),
+        searchNodeBudget: 0,
+      };
+      expect(() => buildFullAutoPlan(input)).toThrow(
+        'The search budget must be a positive whole number.',
+      );
+      await expect(
+        buildFullAutoPlanParallel(input, async () => undefined),
+      ).rejects.toThrow('The search budget must be a positive whole number.');
+    });
+
+    it('keeps opponent responses when the knockout depends on the damage roll', () => {
+      const input = {
+        ...createInput(['Thunder Shock'], ['Tackle', 'Growl'], {
+          species: 'Magikarp',
+          name: 'Magikarp',
+          types: ['Water'],
+          ability: 'Swift Swim',
+          item: undefined,
+          currentHp: 150,
+        }),
+        safety: 'no-death' as const,
+      };
+      const plan = planSegment(input, [input.attacker.item])[0];
+      const responses = plan.conditionalPlan?.responses;
+      expect(responses?.map((response) => response.opponentMove)).toEqual([
+        'Tackle',
+        'Growl',
+      ]);
+      if (!responses) throw new Error('Expected conditional responses');
+      for (const response of responses) {
+        const results = buildBattlePlanResults({
+          ...input,
+          actions: [...response.actions],
+        });
+        expect(results[0].defenderHp.min).toBe(0);
+        expect(results[0].defenderHp.max).toBeGreaterThan(0);
+        const opponentAction = results[1].action;
+        expect(opponentAction.type).toBe('move');
+        if (opponentAction.type !== 'move') throw new Error('Expected move');
+        expect(opponentAction.move.skipped).not.toBe(true);
+      }
+    });
+
+    it('reuses skipped knockout responses without merging earlier live responses', () => {
+      const base = createInput(['Take Down'], ['Force Palm']);
+      const entry = (
+        name: string,
+        moves: string[],
+        overrides: Partial<AutoPlanInput['attacker']>,
+        source: string,
+      ): BattlePlanRosterEntry => ({
+        ...base.attackerRoster[0],
+        id: name,
+        label: name,
+        source,
+        combatant: {
+          ...base.attacker,
+          name,
+          species: name,
+          gender: undefined,
+          item: undefined,
+          level: 21,
+          moves,
+          ...overrides,
+        },
+        moves: moves.map(move),
+      });
+      const diggersby = entry(
+        'Diggersby',
+        ['Take Down', 'Double Kick', 'Quick Attack', 'Dig'],
+        {
+          ability: 'Cheek Pouch',
+          item: 'Silk Scarf',
+          nature: 'Hardy',
+          types: ['Normal', 'Ground'],
+          ivs: { hp: 3, atk: 17, def: 8, spa: 10, spd: 23, spe: 22 },
+        },
+        'party',
+      );
+      const ponyta = entry(
+        'Ponyta',
+        ['Stomp', 'Flame Wheel', 'Tail Whip', 'Bounce'],
+        {
+          ability: 'Flame Body',
+          item: 'Oran Berry',
+          nature: 'Naive',
+          types: ['Fire'],
+          ivs: { hp: 3, atk: 2, def: 11, spa: 26, spd: 13, spe: 23 },
+        },
+        'box',
+      );
+      const monferno = entry(
+        'Monferno',
+        ['Fire Spin', 'Low Sweep', 'Flame Wheel', 'Mach Punch'],
+        {
+          ability: 'Vital Spirit',
+          nature: 'Quiet',
+          types: ['Fire', 'Fighting'],
+          ivs: { hp: 18, atk: 31, def: 31, spa: 31, spd: 5, spe: 28 },
+        },
+        'box',
+      );
+      const riolu = entry(
+        'Riolu',
+        ['Force Palm', 'Body Slam'],
+        {
+          level: 18,
+          ability: 'Inner Focus',
+          item: 'Eviolite',
+          nature: 'Jolly',
+          types: ['Fighting'],
+        },
+        'opponent',
+      );
+      const stufful = entry(
+        'Stufful',
+        ['Body Slam', 'Force Palm', 'Bulk Up'],
+        {
+          level: 17,
+          ability: 'Fluffy',
+          item: 'Sitrus Berry',
+          nature: 'Careful',
+          types: ['Normal', 'Fighting'],
+        },
+        'opponent',
+      );
+      const mankey = entry(
+        'Mankey',
+        ['Outrage', 'Thrash', 'Stomping Tantrum', 'Smelling Salts'],
+        {
+          level: 17,
+          ability: 'Defiant',
+          item: 'Lum Berry',
+          nature: 'Jolly',
+          types: ['Fighting'],
+        },
+        'opponent',
+      );
+      const history: BattlePlanAction[] = [
+        { id: 'a1', actor: 'attacker', type: 'move', move: move('Take Down') },
+        { id: 'd1', actor: 'defender', type: 'move', move: move('Force Palm') },
+        { id: 'e1', actor: 'attacker', type: 'end-turn' },
+        { id: 'a2', actor: 'attacker', type: 'move', move: move('Take Down') },
+        { id: 'd2', actor: 'defender', type: 'move', move: move('Force Palm') },
+        { id: 'e2', actor: 'attacker', type: 'end-turn' },
+        {
+          id: 's1',
+          actor: 'defender',
+          type: 'switch',
+          targetPokemonId: 'Stufful',
+        },
+        { id: 'e3', actor: 'attacker', type: 'end-turn', replacement: true },
+      ];
+      const input = {
+        generation: base.generation,
+        field: base.field,
+        attackerRoster: [diggersby, ponyta, monferno],
+        defenderRoster: [riolu, stufful, mankey],
+        attackerRosterId: diggersby.id,
+        defenderRosterId: riolu.id,
+        continuationActions: history,
+        allowContinuationSetupChanges: true,
+        lockStartingAttacker: false,
+        useRunAndBunAi: true,
+        safety: 'no-death' as const,
+        beamWidth: 3,
+        counterCandidateLimit: 4,
+        availableItems: [],
+      };
+      const plan = buildFullAutoPlanAtSafety(input, 1500, new Map(), new Map());
+      expect(plan.outcome).toBe('guaranteed-ko');
+      expect(
+        plan.conditionalPlan?.responses.map((r) => r.opponentMove),
+      ).toEqual(['Force Palm', 'Body Slam', 'Bulk Up']);
+      if (!plan.conditionalPlan) throw new Error('Expected conditional plan');
+      const paths = (policy: AutoPlanConditionalPlan): BattlePlanAction[][] =>
+        policy.responses.flatMap((response) =>
+          response.next
+            ? paths(response.next).map((suffix) => [
+                ...response.actions,
+                ...suffix,
+              ])
+            : [[...response.actions]],
+        );
+      const allPaths = paths(plan.conditionalPlan);
+      expect(allPaths.length).toBeGreaterThan(3);
+      for (const actions of allPaths) {
+        const results = buildBattlePlanResults({
+          ...input,
+          attacker: diggersby.combatant,
+          defender: riolu.combatant,
+          actions: [...history, ...actions],
+        });
+        expect(
+          results.every((step) => !step.error && step.attackerHp.min > 0),
+        ).toBe(true);
+        expect(results.at(-1)?.defenderHp.max).toBe(0);
+      }
+
+      const fixedTeam = {
+        ...input,
+        attackerRoster: input.attackerRoster.map((member) => ({
+          ...member,
+          source: 'party',
+        })),
+        allowContinuationSetupChanges: false,
+      };
+      expect(
+        buildFullAutoPlan({ ...fixedTeam, searchNodeBudget: 600 })
+          .safetyTierAchieved,
+      ).not.toBe('no-death');
+      expect(
+        buildFullAutoPlan({ ...fixedTeam, searchNodeBudget: 3000 })
+          .safetyTierAchieved,
+      ).toBe('no-death');
+    }, 30000);
+
     const conditionalBattle = (hp: number, switchFirst: boolean) => {
       const base = createInput(['Tackle'], ['Tackle', 'Toxic'], {
         name: 'Electrode',
@@ -2811,6 +3030,393 @@ describe('buildFullAutoPlan', () => {
       ]),
     );
     expect(riskPlan.safetyTierAchieved).toBe('any');
+  });
+
+  it('can bait a different attack with a switch before switching to a counter', () => {
+    const base = createInput(['Splash'], ['Close Combat', 'Fire Punch']);
+    const entry = (
+      id: string,
+      species: string,
+      types: BattlePlanRosterEntry['combatant']['types'],
+      moves: string[],
+      currentHp: number,
+    ): BattlePlanRosterEntry => ({
+      ...base.attackerRoster[0],
+      id,
+      label: species,
+      combatant: {
+        ...base.attacker,
+        species,
+        name: species,
+        types,
+        currentHp,
+        ability: undefined,
+        item: undefined,
+        moves,
+      },
+      moves: moves.map(move),
+    });
+    const attackerRoster = [
+      entry('lead', 'Snorlax', ['Normal'], ['Splash'], 0),
+      entry('pivot', 'Scizor', ['Bug', 'Steel'], ['Splash'], 0),
+      entry('counter', 'Kyogre', ['Water'], ['Surf'], 45),
+    ];
+    const defender = {
+      ...base.defenderRoster[0],
+      combatant: {
+        ...base.defender,
+        species: 'Machamp',
+        name: 'Machamp',
+        types: ['Fighting'] as const,
+        ability: 'Guts',
+        item: undefined,
+        currentHp: 80,
+      },
+    };
+    const input: FullAutoPlanInput = {
+      generation: 9,
+      field: base.field,
+      attackerRoster,
+      defenderRoster: [defender],
+      attackerRosterId: 'lead',
+      defenderRosterId: 'd',
+      lockStartingAttacker: true,
+      useRunAndBunAi: false,
+      safety: 'any',
+      beamWidth: 3,
+      availableItems: [],
+    };
+    const plan = buildFullAutoPlanAtSafety(input, 300, new Map(), new Map());
+
+    expect(plan.outcome).not.toBe('no-ko');
+    expect(
+      plan.actions
+        .filter(
+          (action) => action.type === 'switch' && action.actor === 'attacker',
+        )
+        .map((action) => action.type === 'switch' && action.targetPokemonId),
+    ).toEqual(['pivot', 'counter']);
+    expect(
+      plan.actions
+        .filter(
+          (action) => action.type === 'move' && action.actor === 'defender',
+        )
+        .map((action) => action.type === 'move' && action.move.name),
+    ).toEqual(expect.arrayContaining(['Close Combat', 'Fire Punch']));
+    const results = buildBattlePlanResults({
+      ...input,
+      attacker: attackerRoster[0].combatant,
+      defender: defender.combatant,
+      actions: plan.actions,
+    });
+    expect(results.at(-1)?.defenderHp.max).toBe(0);
+    expect(
+      results.every((step) => !step.error && step.attackerHp.max > 0),
+    ).toBe(true);
+    const expanded = buildFullAutoPlanAtSafety(
+      { ...input, counterCandidateLimit: 1 },
+      300,
+      new Map(),
+      new Map(),
+    );
+    expect(expanded.outcome).not.toBe('no-ko');
+    expect(expanded.notes).toContain(
+      'The initial counter shortlist did not produce a complete plan; the search expanded to other candidates.',
+    );
+    expect(
+      expanded.actions
+        .filter(
+          (action) => action.type === 'switch' && action.actor === 'attacker',
+        )
+        .map((action) => action.type === 'switch' && action.targetPokemonId),
+    ).toEqual(['pivot', 'counter']);
+    const strict = buildFullAutoPlanAtSafety(
+      { ...input, safety: 'crit-safe' },
+      300,
+      new Map(),
+      new Map(),
+    );
+    expect(strict.outcome).toBe('no-ko');
+  });
+
+  it('can switch through immunities to bring a low-HP counter in safely', () => {
+    const base = createInput(['Splash'], ['Earthquake', 'Thunderbolt']);
+    const entry = (
+      id: string,
+      species: string,
+      types: BattlePlanRosterEntry['combatant']['types'],
+      moves: string[],
+      currentHp: number,
+    ): BattlePlanRosterEntry => ({
+      ...base.attackerRoster[0],
+      id,
+      label: species,
+      combatant: {
+        ...base.attacker,
+        species,
+        name: species,
+        types,
+        currentHp,
+        ability: undefined,
+        item: undefined,
+        moves,
+      },
+      moves: moves.map(move),
+    });
+    const attackerRoster = [
+      entry('lead', 'Pikachu', ['Electric'], ['Splash'], 0),
+      entry('flying', 'Gyarados', ['Water', 'Flying'], ['Splash'], 0),
+      entry('ground', 'Garchomp', ['Dragon', 'Ground'], ['Earthquake'], 1),
+    ];
+    const defender = {
+      ...base.defenderRoster[0],
+      combatant: {
+        ...base.defender,
+        species: 'Electivire',
+        name: 'Electivire',
+        types: ['Electric'] as const,
+        ability: 'Motor Drive',
+        item: undefined,
+        currentHp: 70,
+      },
+    };
+    const input: FullAutoPlanInput = {
+      generation: 9,
+      field: base.field,
+      attackerRoster,
+      defenderRoster: [defender],
+      attackerRosterId: 'lead',
+      defenderRosterId: 'd',
+      lockStartingAttacker: true,
+      useRunAndBunAi: false,
+      safety: 'any',
+      beamWidth: 3,
+      availableItems: [],
+    };
+    const plan = buildFullAutoPlanAtSafety(input, 300, new Map(), new Map());
+    expect(plan.outcome).not.toBe('no-ko');
+    expect(
+      plan.actions
+        .filter(
+          (action) => action.type === 'switch' && action.actor === 'attacker',
+        )
+        .map((action) => action.type === 'switch' && action.targetPokemonId),
+    ).toEqual(['flying', 'ground']);
+    const results = buildBattlePlanResults({
+      ...input,
+      attacker: attackerRoster[0].combatant,
+      defender: defender.combatant,
+      actions: plan.actions,
+    });
+    const flyingSwitch = results.find(
+      (step) =>
+        step.action.type === 'switch' &&
+        step.action.actor === 'attacker' &&
+        step.action.targetPokemonId === 'flying',
+    );
+    expect(
+      results
+        .filter(
+          (step) =>
+            step.action.type === 'move' &&
+            step.action.actor === 'defender' &&
+            !step.action.move.skipped,
+        )
+        .map((step) => [
+          step.action.type === 'move' && step.action.move.name,
+          step.attackerHp.min,
+        ]),
+    ).toEqual([
+      ['Earthquake', flyingSwitch?.attackerHp.min],
+      ['Thunderbolt', 1],
+    ]);
+    expect(results.at(-1)?.defenderHp.max).toBe(0);
+    expect(
+      results.every((step) => !step.error && step.attackerHp.min > 0),
+    ).toBe(true);
+    expect(plan.estimatedFaintProbability).toBe(0);
+    const strict = buildFullAutoPlanAtSafety(
+      { ...input, safety: 'no-death' },
+      300,
+      new Map(),
+      new Map(),
+    );
+    expect(strict.outcome).toBe('no-ko');
+  });
+
+  it('accepts a safe switch when residual damage defeats the opponent', () => {
+    const base = createInput(['Splash'], ['Tackle'], {
+      species: 'Magikarp',
+      types: ['Water'],
+      ability: 'Swift Swim',
+      item: undefined,
+      currentHp: 1,
+      status: 'psn',
+    });
+    const attackerRoster: BattlePlanRosterEntry[] = [
+      {
+        ...base.attackerRoster[0],
+        combatant: { ...base.attacker, currentHp: 1, item: undefined },
+      },
+      {
+        ...base.attackerRoster[0],
+        id: 'ghost',
+        label: 'Gengar',
+        combatant: {
+          ...base.attacker,
+          name: 'Gengar',
+          species: 'Gengar',
+          types: ['Ghost', 'Poison'],
+          ability: undefined,
+          item: undefined,
+        },
+      },
+    ];
+    const input: FullAutoPlanInput = {
+      generation: 9,
+      field: base.field,
+      attackerRoster,
+      defenderRoster: base.defenderRoster,
+      attackerRosterId: 'a',
+      defenderRosterId: 'd',
+      lockStartingAttacker: true,
+      useRunAndBunAi: false,
+      safety: 'no-death',
+      beamWidth: 3,
+      availableItems: [],
+    };
+    const plan = buildFullAutoPlanAtSafety(input, 300, new Map(), new Map());
+    expect(plan.outcome).toBe('guaranteed-ko');
+    expect(plan.actions).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ type: 'switch', targetPokemonId: 'ghost' }),
+      ]),
+    );
+    const results = buildBattlePlanResults({
+      ...input,
+      attacker: attackerRoster[0].combatant,
+      defender: base.defender,
+      actions: plan.actions,
+    });
+    expect(results.at(-1)?.defenderHp.max).toBe(0);
+    expect(
+      results.every((step) => !step.error && step.attackerHp.min > 0),
+    ).toBe(true);
+  });
+
+  it('only reuses a counter when its remaining HP survives the next matchup', () => {
+    const base = createInput(['Thunderbolt'], ['Quick Attack'], {
+      species: 'Magikarp',
+      types: ['Water'],
+      level: 50,
+      ability: 'Swift Swim',
+      item: undefined,
+      currentHp: 10,
+    });
+    const attacker = { ...base.attacker, item: undefined };
+    const damage = buildBattleCalcBreakdowns({
+      generation: 9,
+      field: base.field,
+      attacker: base.defender,
+      defender: attacker,
+      moves: base.defenderMoves,
+    })[0].details!.possibleDamage;
+    const minDamage = damage[0];
+    const maxDamage = damage.at(-1)!;
+    expect(2 * minDamage).toBeGreaterThan(maxDamage);
+    const planAtHp = (currentHp: number) =>
+      buildFullAutoPlanAtSafety(
+        {
+          generation: 9,
+          field: base.field,
+          attackerRoster: [
+            {
+              ...base.attackerRoster[0],
+              combatant: { ...attacker, currentHp },
+            },
+          ],
+          defenderRoster: [
+            base.defenderRoster[0],
+            { ...base.defenderRoster[0], id: 'second' },
+          ],
+          attackerRosterId: 'a',
+          defenderRosterId: 'd',
+          lockStartingAttacker: true,
+          useRunAndBunAi: false,
+          safety: 'no-death',
+          beamWidth: 3,
+          availableItems: [],
+        },
+        300,
+        new Map(),
+        new Map(),
+      );
+    const insufficient = planAtHp(2 * minDamage);
+    const sufficient = planAtHp(2 * maxDamage + 1);
+    expect(insufficient.outcome).toBe('no-ko');
+    expect(insufficient.remainingOpponentIds).toEqual(['second']);
+    expect(sufficient.outcome).toBe('guaranteed-ko');
+    expect(sufficient.remainingOpponentIds).toEqual([]);
+  });
+
+  it('prefers a faster safe knockout over preserving HP for its own sake', () => {
+    const base = createInput(['Double-Edge', 'Tackle'], ['Splash'], {
+      species: 'Blissey',
+      types: ['Normal'],
+      ability: 'Natural Cure',
+      item: undefined,
+    });
+    const attacker = {
+      ...base.attacker,
+      species: 'Snorlax',
+      types: ['Normal'] as const,
+      ability: 'Immunity',
+      item: undefined,
+    };
+    const damage = buildBattleCalcBreakdowns({
+      generation: 9,
+      field: base.field,
+      attacker,
+      defender: base.defender,
+      moves: base.attackerMoves,
+    });
+    const targetHp = damage[1].details!.possibleDamage.at(-1)! + 1;
+    expect(damage[0].details!.possibleDamage[0]).toBeGreaterThanOrEqual(
+      targetHp,
+    );
+    const defender = {
+      ...base.defenderRoster[0],
+      combatant: { ...base.defender, currentHp: targetHp },
+    };
+    const plan = buildFullAutoPlanAtSafety(
+      {
+        generation: 9,
+        field: base.field,
+        attackerRoster: [{ ...base.attackerRoster[0], combatant: attacker }],
+        defenderRoster: [defender],
+        attackerRosterId: 'a',
+        defenderRosterId: 'd',
+        lockStartingAttacker: true,
+        useRunAndBunAi: false,
+        safety: 'no-death',
+        beamWidth: 3,
+        availableItems: [],
+      },
+      300,
+      new Map(),
+      new Map(),
+    );
+    expect(plan.outcome).toBe('guaranteed-ko');
+    expect(plan.turns).toBe(1);
+    expect(plan.actions).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          type: 'move',
+          actor: 'attacker',
+          move: expect.objectContaining({ name: 'Double-Edge' }),
+        }),
+      ]),
+    );
   });
 
   it('leads with the best matchup instead of switching on turn 1', () => {
@@ -3557,6 +4163,7 @@ describe('buildFullAutoPlan', () => {
       defenderRosterId: 'd',
       useRunAndBunAi: false,
       beamWidth: 1,
+      searchNodeBudget: 600,
       availableItems: [
         { name: 'Oran Berry', quantity: 1 },
         { name: 'Silk Scarf', quantity: 1 },
@@ -3565,16 +4172,18 @@ describe('buildFullAutoPlan', () => {
     const serial = buildFullAutoPlan(input);
     const completionOrder: number[] = [];
     const commitOrder: number[] = [];
+    const trialBudgets: number[] = [];
     const runner: OrderedFullBattleTrialRunner = async (
       trials,
       _input,
-      _budget,
+      budget,
       _choices,
       _estimatedTrialDurationMs,
       evaluateTrial,
       onStarted,
       onOrderedResult,
     ) => {
+      trialBudgets.push(budget);
       const evaluated = await Promise.all(
         trials.map(
           (trial) =>
@@ -3610,6 +4219,7 @@ describe('buildFullAutoPlan', () => {
     );
 
     expect(completionOrder.length).toBeGreaterThan(1);
+    expect(trialBudgets).toEqual([600]);
     expect(completionOrder[0]).toBeGreaterThan(completionOrder.at(-1)!);
     expect(commitOrder).toEqual([...commitOrder].sort((a, b) => a - b));
     expect(

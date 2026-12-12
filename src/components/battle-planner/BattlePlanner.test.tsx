@@ -434,16 +434,46 @@ describe('battle planner turn summary', () => {
     fireEvent.change(screen.getByLabelText('Auto plan search width'), {
       target: { value: '10' },
     });
+    expect(
+      screen.getByLabelText('Counter candidates per opponent'),
+    ).toHaveValue('3');
+    expect(screen.getByLabelText('Search budget (nodes)')).toHaveValue(1500);
+    fireEvent.change(screen.getByLabelText('Search budget (nodes)'), {
+      target: { value: '0' },
+    });
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Enter a positive whole number',
+    );
+    expect(
+      screen.getByRole('button', { name: 'Auto plan battle' }),
+    ).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('Search budget (nodes)'), {
+      target: { value: '3000' },
+    });
+    fireEvent.change(screen.getByLabelText('Counter candidates per opponent'), {
+      target: { value: '5' },
+    });
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Auto plan' }));
     expect(screen.getByLabelText('Auto plan search width')).toHaveValue('10');
+    expect(
+      screen.getByLabelText('Counter candidates per opponent'),
+    ).toHaveValue('5');
+    expect(screen.getByLabelText('Search budget (nodes)')).toHaveValue(3000);
     fireEvent.click(screen.getByRole('button', { name: 'Auto plan battle' }));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(TestPlannerWorker.latest.postMessage).toHaveBeenCalledOnce();
     expect(TestPlannerWorker.latest.postMessage.mock.calls[0][0].safety).toBe(
       'no-death',
     );
+    expect(
+      TestPlannerWorker.latest.postMessage.mock.calls[0][0]
+        .counterCandidateLimit,
+    ).toBe(5);
+    expect(
+      TestPlannerWorker.latest.postMessage.mock.calls[0][0].searchNodeBudget,
+    ).toBe(3000);
     unmount();
   });
 
@@ -592,10 +622,14 @@ describe('battle planner turn summary', () => {
     fireEvent.change(screen.getByLabelText('Continue with'), {
       target: { value: 'fixed' },
     });
+    fireEvent.change(screen.getByLabelText('Search budget (nodes)'), {
+      target: { value: '3000' },
+    });
     fireEvent.click(screen.getByRole('button', { name: 'Plan from here' }));
     const worker = TestPlannerWorker.latest;
     const input = worker.postMessage.mock.calls[0][0];
     expect(input.continuationActions).toEqual([hit, end]);
+    expect(input.searchNodeBudget).toBe(3000);
     const plan = buildFullAutoPlan(input);
     expect(plan.actions.length).toBeGreaterThan(2);
     worker.send({
