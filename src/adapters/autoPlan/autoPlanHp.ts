@@ -2,6 +2,7 @@ import type { BattleCombatant, BattleGeneration } from 'domain/index';
 import type { BattlePlanAction, BattlePlanStepResult } from 'domain/battlePlan';
 import { cachedBattleCalcBreakdowns } from './autoPlanCache';
 import type { AutoPlanHpDistribution, AutoPlanInput } from './autoPlan.types';
+import { toID } from 'calc-runtime/core/util';
 
 const MAX_HP_DISTRIBUTION_STATES = 256;
 
@@ -184,7 +185,8 @@ export function estimateLineFaintProbability(
     if (
       action.type === 'move' &&
       action.actor === 'defender' &&
-      !action.move.skipped
+      !action.move.skipped &&
+      !step.movePhase
     ) {
       const activeDefender =
         input.defenderRoster.find(
@@ -218,11 +220,20 @@ export function estimateLineFaintProbability(
             : attacker.combatant.item,
       };
       const move = { ...action.move, isCrit: false };
+      const field = step.damageBasePower === undefined
+        ? step.field
+        : {
+            ...step.field,
+            moveBasePowers: {
+              ...step.field.moveBasePowers,
+              [toID(move.name)]: step.damageBasePower,
+            },
+          };
       const normalDetails = cachedBattleCalcBreakdowns({
         generation: input.generation,
         attacker: liveDefender,
         defender: liveAttacker,
-        field: step.field,
+        field,
         moves: [move],
         attackerTypes: input.simulationHistory ? liveDefender.types : undefined,
         defenderTypes: input.simulationHistory ? liveAttacker.types : undefined,
@@ -231,7 +242,7 @@ export function estimateLineFaintProbability(
         generation: input.generation,
         attacker: liveDefender,
         defender: liveAttacker,
-        field: step.field,
+        field,
         moves: [{ ...move, isCrit: true }],
         attackerTypes: input.simulationHistory ? liveDefender.types : undefined,
         defenderTypes: input.simulationHistory ? liveAttacker.types : undefined,

@@ -12,6 +12,7 @@ import { Generations } from 'calc-runtime/core/data';
 import { toID } from 'calc-runtime/core/util';
 import { createBattlePlanStatEffects } from './battlePlanStatEffects';
 import { createHpRange, type BattlePlanTrap } from './battlePlanShared';
+import type { BattlePlanMove } from 'domain/battlePlan';
 
 export function createBattlePlanState({
   generation,
@@ -92,6 +93,8 @@ export function createBattlePlanState({
     { alive?: BattlePlanHpRange; fainted: boolean }
   >();
   const flinchedIds = new Set<string>();
+  const chargingMoves = new Map<string, { move: BattlePlanMove; turn: number; spaBoost?: number }>();
+  let turn = 0;
   const traps = new Map<string, BattlePlanTrap>();
   const clearTrapsOnSwitch = (id: string) => {
     traps.delete(id);
@@ -267,6 +270,13 @@ export function createBattlePlanState({
     maybeConsumedItems,
     unconsumedHp,
     flinchedIds,
+    chargingMoves,
+    get turn() {
+      return turn;
+    },
+    nextTurn() {
+      turn++;
+    },
     traps,
     clearTrapsOnSwitch,
     eatenBerries,

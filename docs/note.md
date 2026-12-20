@@ -4,7 +4,7 @@ Todo:
 - maybe move auto battle to server
 
 in progress:
-
+- found non crit line and it didnt find it
 
 done:
 - back to back battles, a way to have two battles bakc to abck with same party

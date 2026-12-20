@@ -30,6 +30,7 @@ export function conditionalOutcomesCompatible(
         JSON.stringify(representativeEnd.unburdenActive) ||
       JSON.stringify(end.boosts) !== JSON.stringify(representativeEnd.boosts) ||
       JSON.stringify(end.types) !== JSON.stringify(representativeEnd.types) ||
+      JSON.stringify(end.chargingMoves) !== JSON.stringify(representativeEnd.chargingMoves) ||
       JSON.stringify(end.field) !== JSON.stringify(representativeEnd.field) ||
       end.attackerHp.min < representativeEnd.attackerHp.min
     ) {
@@ -72,6 +73,7 @@ export function conditionalBattleStatesCompatible(
         JSON.stringify(representativeEnd.unburdenActive) &&
       JSON.stringify(end.boosts) === JSON.stringify(representativeEnd.boosts) &&
       JSON.stringify(end.types) === JSON.stringify(representativeEnd.types) &&
+      JSON.stringify(end.chargingMoves) === JSON.stringify(representativeEnd.chargingMoves) &&
       JSON.stringify(end.field) === JSON.stringify(representativeEnd.field)
     );
   });

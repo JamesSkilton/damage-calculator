@@ -382,6 +382,7 @@ function searchFullBattleAtSafety(
               defenderMoves: entryMoves(opponent),
               useRunAndBunAi: input.useRunAndBunAi,
               safety: input.safety,
+              opponentMoves: input.opponentMoves,
               preferRemainingHp: false,
               initialPartyState: input.initialPartyState,
             },
@@ -510,6 +511,8 @@ function searchFullBattleAtSafety(
   const defenderMovesFor = (state: BattleState) => {
     const ai = findEntry(input.defenderRoster, state.defenderId)!;
     const player = findEntry(input.attackerRoster, state.attackerId)!;
+    const pending = state.results.at(-1)?.chargingMoves?.[ai.id];
+    if (pending) return [pending];
     const aiLive = snapshot(ai, state).combatant;
     const playerLive = snapshot(player, state).combatant;
     const aiMoves = entryMoves(ai);
@@ -524,8 +527,10 @@ function searchFullBattleAtSafety(
       firstTurnOut: state.defenderFirstTurnOut,
       berry: state.results.at(-1)?.eatenBerries[ai.id] ?? 'no',
       useRunAndBunAi: input.useRunAndBunAi,
+      requireProbabilities:
+        input.safety === 'no-death' && !!input.opponentMoves,
     });
-    return selectDefenderMoves(ranked, input.safety);
+    return selectDefenderMoves(ranked, input.safety, input.opponentMoves);
   };
 
   const alive = aliveBattleRoster;
@@ -635,6 +640,8 @@ function searchFullBattleAtSafety(
     attackerRoster: input.attackerRoster,
     defenderRoster: input.defenderRoster,
     initialPartyState: input.initialPartyState,
+    preserveStrictAlternates:
+      input.safety === 'no-death' || input.safety === 'crit-safe',
     matchupAnalyses,
     stateCost,
     compareStates,
@@ -975,11 +982,15 @@ function searchFullBattleAtSafety(
       }
       const defenderLeft = alive(input.defenderRoster, state);
       const usedAttackerIds = usedBattlePartyIds(state, carriedPartyIds);
+      const pendingAttacker =
+        !state.fainted.has(state.attackerId) &&
+        state.results.at(-1)?.chargingMoves?.[state.attackerId];
       const attackerLeft = alive(input.attackerRoster, state).filter(
         (entry) =>
-          usedAttackerIds.has(entry.id) ||
-          ((!continuing || input.allowContinuationSetupChanges) &&
-            usedAttackerIds.size < MAX_PARTY_SIZE),
+          (!pendingAttacker || entry.id === state.attackerId) &&
+          (usedAttackerIds.has(entry.id) ||
+            ((!continuing || input.allowContinuationSetupChanges) &&
+              usedAttackerIds.size < MAX_PARTY_SIZE)),
       );
       if (defenderLeft.length === 0) {
         expanded.push(state);
@@ -1202,6 +1213,7 @@ function searchFullBattleAtSafety(
                   defenderMoves: entryMoves(defenderEntry),
                   useRunAndBunAi: input.useRunAndBunAi,
                   safety: input.safety,
+                  opponentMoves: input.opponentMoves,
                   initialHpDistribution: state.hpDistributions,
                   simulationHistory: state.results.length
                     ? {
@@ -1437,6 +1449,7 @@ function searchFullBattleAtSafety(
             defenderMoves: entryMoves(defenderEntry),
             useRunAndBunAi: input.useRunAndBunAi,
             safety: input.safety,
+            opponentMoves: input.opponentMoves,
             preferRemainingHp: false,
             attackerFirstTurnOut: trial.attackerFirstTurnOut,
             defenderFirstTurnOut: trial.defenderFirstTurnOut,

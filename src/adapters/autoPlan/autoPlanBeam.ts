@@ -25,6 +25,7 @@ interface BattleStateRetainerOptions {
   attackerRoster: readonly BattlePlanRosterEntry[];
   defenderRoster: readonly BattlePlanRosterEntry[];
   initialPartyState?: BattlePlanPartyState;
+  preserveStrictAlternates?: boolean;
   matchupAnalyses: ReadonlyMap<string, MatchupAnalysis>;
   stateCost: (state: BattleState) => BattleCost;
   compareStates: (a: BattleState, b: BattleState) => number;
@@ -274,6 +275,7 @@ export function createBattleStateRetainer({
   attackerRoster,
   defenderRoster,
   initialPartyState,
+  preserveStrictAlternates = false,
   matchupAnalyses,
   stateCost,
   compareStates,
@@ -304,6 +306,7 @@ export function createBattleStateRetainer({
       unburdenActive: last?.unburdenActive,
       boosts: last?.boosts,
       types: last?.types,
+      chargingMoves: last?.chargingMoves,
       field: last?.field,
       attackerFirstTurnOut: state.attackerFirstTurnOut,
       defenderFirstTurnOut: state.defenderFirstTurnOut,
@@ -327,6 +330,7 @@ export function createBattleStateRetainer({
       unburdenActive: last?.unburdenActive,
       boosts: last?.boosts,
       types: last?.types,
+      chargingMoves: last?.chargingMoves,
       field: last?.field ?? field,
       attackerFirstTurnOut: state.attackerFirstTurnOut,
       defenderFirstTurnOut: state.defenderFirstTurnOut,
@@ -417,22 +421,24 @@ export function createBattleStateRetainer({
           });
           return false;
         }
-        const structuralKey = stateDominanceKey(candidate);
-        const priorStates = [
-          ...(dominanceTable.get(structuralKey) ?? []),
-          ...retainedForDominance.filter(
-            (state) => stateDominanceKey(state) === structuralKey,
-          ),
-        ];
-        const dominatingState = priorStates.find((state) =>
-          dominates(state, candidate),
-        );
-        if (dominatingState) {
-          rejected.set(candidate, {
-            cause: 'dominated',
-            comparison: dominatingState,
-          });
-          return false;
+        if (!preserveStrictAlternates) {
+          const structuralKey = stateDominanceKey(candidate);
+          const priorStates = [
+            ...(dominanceTable.get(structuralKey) ?? []),
+            ...retainedForDominance.filter(
+              (state) => stateDominanceKey(state) === structuralKey,
+            ),
+          ];
+          const dominatingState = priorStates.find((state) =>
+            dominates(state, candidate),
+          );
+          if (dominatingState) {
+            rejected.set(candidate, {
+              cause: 'dominated',
+              comparison: dominatingState,
+            });
+            return false;
+          }
         }
         retainedForDominance.push(candidate);
         return true;

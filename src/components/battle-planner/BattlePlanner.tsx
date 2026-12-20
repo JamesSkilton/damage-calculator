@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
 import Modal from 'react-bootstrap/Modal';
 import type {
@@ -48,6 +48,11 @@ import type {
 } from './autoPlanWorkerMessages';
 import type { AutoPlanGreedyWorkerMessage } from './autoPlanGreedyWorkerMessages';
 import { formatPlanDiagnostic, type AutoPlanAttempt } from './planDiagnostic';
+import {
+  importPlanDiagnostic,
+  type DiagnosticLine,
+  type ImportedPlanDiagnostic,
+} from './importPlanDiagnostic';
 import type {
   BattleStatId,
   BattleStatusName,
@@ -56,6 +61,7 @@ import type {
 } from 'domain/shared';
 import type { MoveOption } from '../combatant/moves/moveOptions';
 import { createMoveDraft, type MoveDraft } from '../combatant/moves/moveDraft';
+import { buildMoveCatalog } from '../combatant/moves/moveCatalog';
 import SearchableTypePicker from '../combatant/shared/SearchableTypePicker';
 import HpRangeBar, {
   type HpRangeBarGain,
@@ -143,6 +149,9 @@ type BattlePlannerProps = {
   }) => void;
   onStartNewSequence?: () => void;
   onBack: () => void;
+  importedInput?: FullAutoPlanInput;
+  onImportDiagnostic?: (plan: ImportedPlanDiagnostic) => void;
+  backLabel?: string;
 };
 
 function createPlannerMove(): MoveDraft {
@@ -329,7 +338,93 @@ function PlannerHpRange({
   );
 }
 
-export default function BattlePlanner({
+export default function BattlePlanner(props: BattlePlannerProps) {
+  const [imported, setImported] = useState<ImportedPlanDiagnostic>();
+  const [importedActions, setImportedActions] = useState<BattlePlanAction[]>(
+    [],
+  );
+  const [importVersion, setImportVersion] = useState(0);
+  const importedMoves = useMemo(
+    () =>
+      imported
+        ? buildMoveCatalog(
+            imported.input.generation,
+            imported.input.field.moveBasePowers,
+          )
+        : props.availableMoves,
+    [imported, props.availableMoves],
+  );
+  const openImported = (plan: ImportedPlanDiagnostic) => {
+    setImported(plan);
+    setImportedActions(plan.actions);
+    setImportVersion((version) => version + 1);
+  };
+  const input = imported?.input;
+  const attacker = input?.attackerRoster.find(
+    (entry) => entry.id === input.attackerRosterId,
+  );
+  const defender = input?.defenderRoster.find(
+    (entry) => entry.id === input.defenderRosterId,
+  );
+  return (
+    <>
+      <div hidden={Boolean(imported)}>
+        <BattlePlannerContent {...props} onImportDiagnostic={openImported} />
+      </div>
+      {imported && input && attacker && defender && (
+        <BattlePlannerContent
+          key={importVersion}
+          {...props}
+          generation={input.generation}
+          attacker={imported.attacker}
+          defender={imported.defender}
+          field={input.field}
+          availableMoves={importedMoves}
+          attackerMoves={attacker.moves.map((move) =>
+            createMoveDraft(move.name, {
+              ...move,
+              useZ: move.useZ ?? false,
+              useMax: move.useMax ?? false,
+            }),
+          )}
+          defenderMoves={defender.moves.map((move) =>
+            createMoveDraft(move.name, {
+              ...move,
+              useZ: move.useZ ?? false,
+              useMax: move.useMax ?? false,
+            }),
+          )}
+          attackerRoster={input.attackerRoster}
+          defenderRoster={input.defenderRoster}
+          futureDefenderRoster={input.futureDefenderRoster}
+          attackerRosterId={input.attackerRosterId}
+          defenderRosterId={input.defenderRosterId}
+          excludedAttackerPokemonIds={[]}
+          actions={importedActions}
+          onActionsChange={setImportedActions}
+          initialPartyState={input.initialPartyState}
+          lockAttackerLead={input.lockStartingAttacker}
+          originalAttackerLeadId={input.attackerRosterId}
+          currentFightName={imported.fightName}
+          importedInput={input}
+          onImportDiagnostic={openImported}
+          onBack={() => setImported(undefined)}
+          backLabel="Return to current battle"
+          onAttackerRosterSelectionChange={undefined}
+          onStartingAttackerChange={undefined}
+          onAutoPlanPartyChange={undefined}
+          onAddPartyMember={undefined}
+          onContinueFight={undefined}
+          onStartNewSequence={undefined}
+          nextFightName={undefined}
+          previousFights={[]}
+        />
+      )}
+    </>
+  );
+}
+
+function BattlePlannerContent({
   generation,
   attacker,
   defender,
@@ -358,9 +453,20 @@ export default function BattlePlanner({
   onContinueFight,
   onStartNewSequence,
   onBack,
+  importedInput,
+  onImportDiagnostic,
+  backLabel = 'Back to calculator',
 }: BattlePlannerProps) {
-  const aiProfile = useActiveAiProfile();
-  const inventory = useActiveInventory();
+  const activeAiProfile = useActiveAiProfile();
+  const activeInventory = useActiveInventory();
+  const aiProfile = importedInput
+    ? importedInput.useRunAndBunAi
+      ? 'run-and-bun'
+      : undefined
+    : activeAiProfile;
+  const inventory = importedInput
+    ? importedInput.availableItems
+    : activeInventory;
   const [autoPlanSummary, setAutoPlanSummary] = useState<{
     headline?: string;
     notes?: readonly string[];
@@ -374,12 +480,44 @@ export default function BattlePlanner({
     useState(false);
   const [diagnosticText, setDiagnosticText] = useState('');
   const [copyDiagnosticStatus, setCopyDiagnosticStatus] = useState('');
-  const [autoPlanSafety, setAutoPlanSafety] =
-    useState<AutoPlanSafety>('no-death');
-  const [autoPlanWidth, setAutoPlanWidth] = useState(3);
-  const [counterCandidateLimit, setCounterCandidateLimit] = useState(3);
+  const [importText, setImportText] = useState('');
+  const [importFile, setImportFile] = useState<File>();
+  const [importLoading, setImportLoading] = useState(false);
+  const importFileInput = useRef<HTMLInputElement>(null);
+  const [importLine, setImportLine] = useState<DiagnosticLine>('current');
+  const [importError, setImportError] = useState('');
+  const importId = useId();
+  const [autoPlanSafety, setAutoPlanSafety] = useState<AutoPlanSafety>(
+    importedInput?.safety ?? 'no-death',
+  );
+  const [opponentMoveMode, setOpponentMoveMode] = useState<
+    'default' | 'most-likely' | 'threshold'
+  >(importedInput?.opponentMoves?.mode ?? 'default');
+  const [opponentThresholdInput, setOpponentThresholdInput] = useState(
+    String(
+      importedInput?.opponentMoves?.mode === 'threshold'
+        ? importedInput.opponentMoves.minimumPercent
+        : 10,
+    ),
+  );
+  const opponentThreshold = Number(opponentThresholdInput);
+  const customOpponentMoves =
+    autoPlanSafety === 'no-death' && aiProfile === 'run-and-bun';
+  const validOpponentThreshold =
+    !customOpponentMoves ||
+    opponentMoveMode !== 'threshold' ||
+    (opponentThresholdInput.trim() !== '' &&
+      Number.isFinite(opponentThreshold) &&
+      opponentThreshold >= 0 &&
+      opponentThreshold <= 100);
+  const [autoPlanWidth, setAutoPlanWidth] = useState(
+    importedInput?.beamWidth ?? 3,
+  );
+  const [counterCandidateLimit, setCounterCandidateLimit] = useState(
+    importedInput?.counterCandidateLimit ?? 3,
+  );
   const [searchBudgetInput, setSearchBudgetInput] = useState(
-    String(DEFAULT_FULL_PLAN_SEARCH_NODES),
+    String(importedInput?.searchNodeBudget ?? DEFAULT_FULL_PLAN_SEARCH_NODES),
   );
   const searchNodeBudget = Number(searchBudgetInput);
   const validSearchBudget =
@@ -530,6 +668,12 @@ export default function BattlePlanner({
     initialPartyState,
     lockStartingAttacker: fixedLead,
     safety: autoPlanSafety,
+    opponentMoves:
+      customOpponentMoves && opponentMoveMode !== 'default'
+        ? opponentMoveMode === 'most-likely'
+          ? { mode: 'most-likely' }
+          : { mode: 'threshold', minimumPercent: opponentThreshold }
+        : undefined,
     availableItems: inventory,
     beamWidth: autoPlanWidth,
     counterCandidateLimit,
@@ -827,7 +971,7 @@ export default function BattlePlanner({
 
   // Plans the whole battle: best lead, held items, switches and the AI's predicted replacements.
   const runFullAutoPlan = (continueFromHere = false) => {
-    if (!validSearchBudget) return;
+    if (!validSearchBudget || !validOpponentThreshold) return;
     if (!continueFromHere && !confirmReplace()) return;
     setShowAutoPlanSettings(false);
     if (
@@ -1323,6 +1467,16 @@ export default function BattlePlanner({
         };
       }
     }
+    const active = getActiveRosterEntry(actor, index);
+    const pending = active && results[index - 1]?.chargingMoves?.[active.id];
+    if (pending) {
+      return {
+        id: `${actor}-${Date.now()}-${Math.random()}`,
+        actor,
+        type: 'move',
+        move: pending,
+      };
+    }
 
     const action = createAction(actor);
     if (actor !== 'defender' || action.type !== 'move') {
@@ -1709,7 +1863,7 @@ export default function BattlePlanner({
             className="btn btn-sm btn-outline-secondary text-nowrap"
             onClick={onBack}
           >
-            Back to calculator
+            {backLabel}
           </button>
           <button
             type="button"
@@ -1840,7 +1994,7 @@ export default function BattlePlanner({
                 <option value="no-death">No deaths on any roll</option>
                 <option value="crit-safe">No deaths, even on crits</option>
               </select>
-              {autoPlanSafety === 'no-death' && (
+              {autoPlanSafety === 'no-death' && !customOpponentMoves && (
                 <p className="form-text mb-0">
                   Checks damage rolls for the three highest-ranked opponent
                   moves and ties, assuming moves hit. Critical hits and other
@@ -1848,6 +2002,69 @@ export default function BattlePlanner({
                 </p>
               )}
             </div>
+            {customOpponentMoves && (
+              <div className="mb-3">
+                <label
+                  className="form-label fw-semibold"
+                  htmlFor="auto-plan-opponent-moves"
+                >
+                  Opponent moves considered
+                </label>
+                <select
+                  id="auto-plan-opponent-moves"
+                  className="form-select"
+                  value={opponentMoveMode}
+                  onChange={(event) =>
+                    setOpponentMoveMode(
+                      event.target.value as
+                        'default' | 'most-likely' | 'threshold',
+                    )
+                  }
+                >
+                  <option value="default">Top three and ties (default)</option>
+                  <option value="most-likely">Most likely and ties</option>
+                  <option value="threshold">
+                    Minimum predicted probability
+                  </option>
+                </select>
+                {opponentMoveMode === 'threshold' && (
+                  <>
+                    <label
+                      className="form-label mt-2"
+                      htmlFor="auto-plan-opponent-threshold"
+                    >
+                      Ignore moves below (%)
+                    </label>
+                    <input
+                      id="auto-plan-opponent-threshold"
+                      className="form-control"
+                      type="number"
+                      min={0}
+                      max={100}
+                      step="any"
+                      value={opponentThresholdInput}
+                      onChange={(event) =>
+                        setOpponentThresholdInput(event.target.value)
+                      }
+                      aria-invalid={!validOpponentThreshold}
+                      aria-describedby="auto-plan-opponent-help"
+                    />
+                    {!validOpponentThreshold && (
+                      <p className="text-danger mb-0" role="alert">
+                        Enter a percentage between 0 and 100.
+                      </p>
+                    )}
+                  </>
+                )}
+                <p id="auto-plan-opponent-help" className="form-text mb-0">
+                  {opponentMoveMode === 'default'
+                    ? 'Checks the three highest-ranked moves and ties.'
+                    : 'Other opponent moves may still cause a faint. If none meet the threshold, the most likely moves are checked.'}{' '}
+                  Checks damage rolls assuming moves hit; critical hits and
+                  other random effects can still cause a faint.
+                </p>
+              </div>
+            )}
             <div className="mb-3">
               <label
                 className="form-label fw-semibold"
@@ -1969,6 +2186,7 @@ export default function BattlePlanner({
                 autoPlanRunning ||
                 greedyComparisonRunning ||
                 !validSearchBudget ||
+                !validOpponentThreshold ||
                 actions.length === 0
               }
             >
@@ -1979,7 +2197,10 @@ export default function BattlePlanner({
               className="btn btn-primary"
               onClick={() => runFullAutoPlan()}
               disabled={
-                autoPlanRunning || greedyComparisonRunning || !validSearchBudget
+                autoPlanRunning ||
+                greedyComparisonRunning ||
+                !validSearchBudget ||
+                !validOpponentThreshold
               }
             >
               Auto plan battle
@@ -2063,6 +2284,91 @@ export default function BattlePlanner({
           </p>
         )}
       </details>
+
+      {onImportDiagnostic && (
+        <details className="mb-3">
+          <summary>Open a plan summary</summary>
+          <p className="small text-body-secondary mt-2">
+            Open the saved battle and line separately from your current plan.
+            Conditional responses and search traces are not restored.
+          </p>
+          <label className="form-label" htmlFor={`${importId}-file`}>
+            Summary JSON file
+          </label>
+          <input
+            id={`${importId}-file`}
+            className="form-control mb-2"
+            type="file"
+            accept=".json,application/json"
+            ref={importFileInput}
+            onChange={(event) => {
+              const file = event.currentTarget.files?.[0];
+              setImportFile(file);
+              if (file) setImportText('');
+              setImportError('');
+            }}
+          />
+          <label className="form-label" htmlFor={`${importId}-summary`}>
+            Or paste summary JSON
+          </label>
+          <textarea
+            id={`${importId}-summary`}
+            className="form-control font-monospace mb-2"
+            rows={4}
+            value={importText}
+            onChange={(event) => {
+              setImportText(event.target.value);
+              setImportFile(undefined);
+              if (importFileInput.current) importFileInput.current.value = '';
+              setImportError('');
+            }}
+          />
+          <label className="form-label" htmlFor={`${importId}-line`}>
+            Line to open
+          </label>
+          <select
+            id={`${importId}-line`}
+            className="form-select mb-2"
+            value={importLine}
+            onChange={(event) =>
+              setImportLine(event.target.value === 'auto' ? 'auto' : 'current')
+            }
+          >
+            <option value="current">Current edited line</option>
+            <option value="auto">Last auto-planned line</option>
+          </select>
+          <button
+            type="button"
+            className="btn btn-sm btn-outline-primary"
+            disabled={
+              (!importFile && !importText.trim()) ||
+              importLoading ||
+              autoPlanRunning ||
+              greedyComparisonRunning
+            }
+            onClick={async () => {
+              setImportLoading(true);
+              try {
+                const text = importFile ? await importFile.text() : importText;
+                onImportDiagnostic(importPlanDiagnostic(text, importLine));
+              } catch (error) {
+                setImportError(
+                  error instanceof Error ? error.message : String(error),
+                );
+              } finally {
+                setImportLoading(false);
+              }
+            }}
+          >
+            Open summary
+          </button>
+          {importError && (
+            <p role="alert" className="text-danger mt-2 mb-0">
+              {importError}
+            </p>
+          )}
+        </details>
+      )}
 
       {autoPlanProgress !== undefined && (
         <div className="battle-plan-progress">
@@ -2151,6 +2457,12 @@ export default function BattlePlanner({
                     : 'Allow risk'}
                 . This plan has not been applied and may improve.
               </p>
+              {autoPlanInput.opponentMoves && (
+                <p className="small mb-1">
+                  Only the selected opponent responses are checked; other moves
+                  may cause a faint.
+                </p>
+              )}
               {provisionalPlan.plan.startingAttackerId && (
                 <p className="small mb-1">
                   Lead:{' '}

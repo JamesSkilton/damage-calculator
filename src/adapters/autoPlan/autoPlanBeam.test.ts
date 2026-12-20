@@ -217,6 +217,38 @@ it('does not fill the same final party slot with different counters for differen
   expect(oneSlot.estimatedPartyIds).toHaveLength(6);
 });
 
+it('preserves comparable strict-safety alternates instead of dominance pruning', () => {
+  const input = matchupInput();
+  const carriedPartyIds = new Set<string>();
+  const scorer = scorerFor(input, carriedPartyIds);
+  const initial = createInitialBattleState(input, 'player-0', new Map());
+  const alternate = {
+    ...initial,
+    hp: new Map([['player-0', 1]]),
+  };
+  const retain = createBattleStateRetainer({
+    beamWidth: 3,
+    field: input.field,
+    attackerRoster: input.attackerRoster,
+    defenderRoster: input.defenderRoster,
+    preserveStrictAlternates: true,
+    matchupAnalyses: scorer.matchupAnalyses,
+    stateCost: scorer.stateCost,
+    compareStates: scorer.compareStates,
+    carriedPartyIds,
+  });
+
+  const result = retain([initial, alternate]);
+  expect(result.retained).toEqual(
+    expect.arrayContaining([initial, alternate]),
+  );
+  expect(
+    [...result.rejected.values()].some(
+      (rejection) => rejection.cause === 'dominated',
+    ),
+  ).toBe(false);
+});
+
 it('does not merge states with different committed party members', () => {
   const input = matchupInput();
   const carriedPartyIds = new Set<string>();

@@ -764,6 +764,7 @@ export function rankLoadoutItemChoices(
             defenderMoves: entryMoves(defender),
             useRunAndBunAi: input.useRunAndBunAi,
             safety: input.safety,
+            opponentMoves: input.opponentMoves,
           },
           item,
           damaging,

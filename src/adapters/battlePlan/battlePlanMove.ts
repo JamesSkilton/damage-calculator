@@ -6,6 +6,8 @@ import { cachedBattleCalcBreakdowns as buildBattleCalcBreakdowns } from '../batt
 import { getInflictedStatus, inflictsConfusion } from '../moveStatus';
 import { curesConfusion, curesStatus } from '../berries';
 import { getBerryResistType, getFlingPower } from 'calc-runtime/core/items';
+import { Generations } from 'calc-runtime/core/data';
+import { toID } from 'calc-runtime/core/util';
 import {
   applyBattlePlanDrain,
   applyBattlePlanRecoil,
@@ -22,6 +24,14 @@ import {
 } from './battlePlanMoveItemEffects';
 import type { BattlePlanState } from './battlePlanState';
 import type { createBattlePlanBerryEffects } from './battlePlanBerryEffects';
+import {
+  doublesAgainstSemiInvulnerable,
+  hitsSemiInvulnerable,
+  isKnownSelfTargetingMove,
+  semiInvulnerability,
+  skipsChargeInWeather,
+  twoTurnMove,
+} from './battlePlanTwoTurn';
 
 export function resolveBattlePlanMove(
   state: BattlePlanState,
@@ -56,6 +66,7 @@ export function resolveBattlePlanMove(
     effectiveAbility,
     statusById,
     toxicCounterById,
+    chargingMoves,
   } = state;
   const { applyCheekPouch, eatHpBerry } = berryEffects;
   const actor = action.actor;
@@ -69,6 +80,7 @@ export function resolveBattlePlanMove(
   const actingHp = getHp(activeEntry);
 
   if (maxHpById.has(activeEntry.id) && actingHp.max === 0) {
+    chargingMoves.delete(activeEntry.id);
     return {
       action: { ...action, move: { ...action.move, skipped: true } },
       damage: createHpRange(0, 0),
@@ -85,25 +97,176 @@ export function resolveBattlePlanMove(
 
   const activeItem = heldItem(activeEntry);
   const moveFailure =
-    action.move.name === 'Belch' &&
-    !eatenBerries.has(activeEntry.id) &&
-    !maybeEatenBerries.has(activeEntry.id)
-      ? 'Belch failed because no Berry has been eaten'
-      : action.move.name === 'Natural Gift' && !isBerry(activeItem)
-        ? 'Natural Gift failed because no Berry is held'
-        : action.move.name === 'Stuff Cheeks' &&
-            (!isBerry(activeItem) || !canEat(activeEntry))
-          ? 'Stuff Cheeks failed because the user cannot eat a held Berry'
-          : action.move.name === 'Fling' &&
-              (!activeItem || getFlingPower(activeItem, generation) === 0)
-            ? 'Fling failed because the held item cannot be thrown'
-            : action.move.name === 'Recycle' &&
-                (!recyclableItems.has(activeEntry.id) ||
-                  (activeItem && !maybeConsumedItems.has(activeEntry.id)))
-              ? 'Recycle failed because there is no consumed item to restore'
-              : undefined;
+    state.currentField.isGravity &&
+    ['Fly', 'Bounce', 'Sky Drop'].includes(action.move.name)
+      ? `${action.move.name} failed because of Gravity`
+      : action.move.name === 'Belch' &&
+          !eatenBerries.has(activeEntry.id) &&
+          !maybeEatenBerries.has(activeEntry.id)
+        ? 'Belch failed because no Berry has been eaten'
+        : action.move.name === 'Natural Gift' && !isBerry(activeItem)
+          ? 'Natural Gift failed because no Berry is held'
+          : action.move.name === 'Stuff Cheeks' &&
+              (!isBerry(activeItem) || !canEat(activeEntry))
+            ? 'Stuff Cheeks failed because the user cannot eat a held Berry'
+            : action.move.name === 'Fling' &&
+                (!activeItem || getFlingPower(activeItem, generation) === 0)
+              ? 'Fling failed because the held item cannot be thrown'
+              : action.move.name === 'Recycle' &&
+                  (!recyclableItems.has(activeEntry.id) ||
+                    (activeItem && !maybeConsumedItems.has(activeEntry.id)))
+                ? 'Recycle failed because there is no consumed item to restore'
+                : undefined;
   const wasFlinched = flinchedIds.delete(activeEntry.id);
-  if (action.move.skipped || moveFailure || wasFlinched) {
+  const pending = chargingMoves.get(activeEntry.id);
+  const cannotMove = Boolean(action.move.skipped || moveFailure || wasFlinched);
+  let phase: 'charging' | 'missed' | undefined;
+  let resolvedStatus = false;
+  let chargeBoost = 0;
+  let chargeError: string | undefined;
+  if (cannotMove) {
+    if (pending && pending.turn < state.turn)
+      chargingMoves.delete(activeEntry.id);
+  } else if (pending) {
+    if (pending.turn === state.turn) {
+      chargeError = `${activeEntry.label} cannot finish ${pending.move.name} until the next turn.`;
+    } else if (pending.move.name !== action.move.name) {
+      chargeError = `${activeEntry.label} must finish ${pending.move.name}.`;
+    } else {
+      chargingMoves.delete(activeEntry.id);
+      chargeBoost = pending.spaBoost ?? 0;
+    }
+  } else if (
+    action.move.name === 'Sky Drop' &&
+    !action.move.useZ &&
+    !action.move.useMax
+  ) {
+    chargeError = 'Sky Drop is not yet supported in battle plans.';
+  }
+  if (chargeError) {
+    return {
+      action,
+      damage: createHpRange(0, 0),
+      cumulativeDamage: state.cumulativeDamage,
+      attackerHp: state.attackerHp,
+      defenderHp: state.defenderHp,
+      targetHp,
+      targetMaxHp: maxHpById.get(targetEntry.id) ?? 0,
+      isKo: false,
+      error: chargeError,
+    };
+  }
+  if (!cannotMove && !pending && twoTurnMove(action.move)) {
+    const ability = effectiveAbility(activeEntry);
+    const weather = [ability, effectiveAbility(targetEntry)].some(
+      (name) => name === 'Cloud Nine' || name === 'Air Lock',
+    )
+      ? undefined
+      : state.currentField.weather;
+    const herb =
+      generation >= 4 &&
+      activeItem === 'Power Herb' &&
+      ability !== 'Klutz' &&
+      !state.currentField.isMagicRoom;
+    const immediate = herb || skipsChargeInWeather(action.move.name, weather);
+    if (action.move.name === 'Skull Bash' && generation >= 2) {
+      state.boostStat(
+        activeEntry,
+        'def',
+        ability === 'Contrary' ? -1 : ability === 'Simple' ? 2 : 1,
+      );
+    }
+    if (
+      action.move.name === 'Meteor Beam' ||
+      action.move.name === 'Electro Shot'
+    ) {
+      const before = state.getBoosts(activeEntry).spa ?? 0;
+      state.boostStat(
+        activeEntry,
+        'spa',
+        ability === 'Contrary' ? -1 : ability === 'Simple' ? 2 : 1,
+      );
+      chargeBoost = (state.getBoosts(activeEntry).spa ?? 0) - before;
+    }
+    if (herb && !skipsChargeInWeather(action.move.name, weather)) {
+      markConsumed(activeEntry, true);
+      stepEvents.push(`${activeEntry.label}: Power Herb was consumed`);
+    }
+    if (!immediate) {
+      chargingMoves.set(activeEntry.id, {
+        move: action.move,
+        turn: state.turn,
+        spaBoost: chargeBoost,
+      });
+      phase = 'charging';
+      stepEvents.push(`${activeEntry.label}: charging ${action.move.name}`);
+    }
+  }
+  if (
+    !cannotMove &&
+    !phase &&
+    action.move.name === 'Geomancy' &&
+    (pending || twoTurnMove(action.move))
+  ) {
+    for (const stat of ['spa', 'spd', 'spe'] as const) {
+      const ability = effectiveAbility(activeEntry);
+      state.boostStat(
+        activeEntry,
+        stat,
+        ability === 'Contrary' ? -2 : ability === 'Simple' ? 4 : 2,
+      );
+    }
+    resolvedStatus = true;
+    stepEvents.push(`${activeEntry.label}: Geomancy raised its stats`);
+  }
+  const targetCharge = chargingMoves.get(targetEntry.id);
+  const targetSemi =
+    targetCharge && semiInvulnerability(targetCharge.move.name);
+  const moveTarget = Generations.get(generation).moves.get(
+    toID(action.move.name),
+  )?.target;
+  const targetsOpponent =
+    !isKnownSelfTargetingMove(action.move.name) &&
+    !['self', 'allySide', 'foeSide', 'all'].includes(moveTarget ?? '');
+  let damageBasePower: number | undefined;
+  if (
+    !cannotMove &&
+    !phase &&
+    !resolvedStatus &&
+    targetSemi &&
+    targetsOpponent
+  ) {
+    const noGuard = [
+      effectiveAbility(activeEntry),
+      effectiveAbility(targetEntry),
+    ].includes('No Guard');
+    if (!noGuard && !hitsSemiInvulnerable(action.move.name, targetSemi)) {
+      phase = 'missed';
+      stepEvents.push(
+        `${activeEntry.label}: ${action.move.name} missed ${targetEntry.label} during ${targetCharge.move.name}`,
+      );
+    } else if (doublesAgainstSemiInvulnerable(action.move.name, targetSemi)) {
+      const id = toID(action.move.name);
+      const power =
+        state.currentField.moveBasePowers?.[id] ??
+        Generations.get(generation).moves.get(id)?.basePower;
+      if (!power) {
+        return {
+          action,
+          damage: createHpRange(0, 0),
+          cumulativeDamage: state.cumulativeDamage,
+          attackerHp: state.attackerHp,
+          defenderHp: state.defenderHp,
+          targetHp,
+          targetMaxHp: maxHpById.get(targetEntry.id) ?? 0,
+          isKo: false,
+          error: `Cannot determine ${action.move.name}'s power against ${targetCharge.move.name}.`,
+        };
+      }
+      damageBasePower = power * 2;
+    }
+  }
+  if (cannotMove || phase || resolvedStatus) {
     if (wasFlinched) {
       stepEvents.push(`${activeEntry.label}: flinched and could not move`);
     } else if (!action.move.skipped && moveFailure) {
@@ -148,11 +311,12 @@ export function resolveBattlePlanMove(
         ? { ...action, move: { ...action.move, skipped: true } }
         : action,
       flinched: wasFlinched || undefined,
+      movePhase: phase,
       damage: createHpRange(0, 0),
       cumulativeDamage: state.cumulativeDamage,
       attackerHp: state.attackerHp,
       defenderHp: state.defenderHp,
-      targetHp,
+      targetHp: getHp(targetEntry),
       targetMaxHp: maxHpById.get(targetEntry.id) ?? 0,
       isKo: false,
       activePokemonId: activeEntry.id,
@@ -161,9 +325,26 @@ export function resolveBattlePlanMove(
   }
   const result = buildBattleCalcBreakdowns({
     generation,
-    attacker: liveCombatant(activeEntry, actingHp),
+    attacker: chargeBoost
+      ? {
+          ...liveCombatant(activeEntry, actingHp),
+          boosts: {
+            ...state.getBoosts(activeEntry),
+            spa: (state.getBoosts(activeEntry).spa ?? 0) - chargeBoost,
+          },
+        }
+      : liveCombatant(activeEntry, actingHp),
     defender: liveCombatant(targetEntry, targetHp),
-    field: state.currentField,
+    field:
+      damageBasePower === undefined
+        ? state.currentField
+        : {
+            ...state.currentField,
+            moveBasePowers: {
+              ...state.currentField.moveBasePowers,
+              [toID(action.move.name)]: damageBasePower,
+            },
+          },
     moves: [action.move],
     skipIntimidate: true,
     attackerTypes: typeOverridesById.get(activeEntry.id),
@@ -173,6 +354,7 @@ export function resolveBattlePlanMove(
   if (!result || result.error || !result.details) {
     return {
       action,
+      damageBasePower,
       damage: createHpRange(0, 0),
       cumulativeDamage: state.cumulativeDamage,
       attackerHp: state.attackerHp,
@@ -411,6 +593,7 @@ export function resolveBattlePlanMove(
 
   return {
     action,
+    damageBasePower,
     damage,
     cumulativeDamage: state.cumulativeDamage,
     attackerHp: state.attackerHp,
