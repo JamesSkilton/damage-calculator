@@ -3,7 +3,7 @@ import type {
   BattleField,
   BattleGeneration,
 } from 'domain/index';
-import { calculateBattleSpeed } from 'calc-runtime';
+import { calculateBattleMaxHp, calculateBattleSpeed } from 'calc-runtime';
 import { Generations } from 'calc-runtime/core/data/index';
 import {
   type AiMove,
@@ -232,19 +232,22 @@ function buildAiContext(
   const playerMoveCategories = input.playerMoves
     .map((name) => categories.get(name))
     .filter((category): category is AiMoveCategory => Boolean(category));
-  const aiMaxHp = playerBreakdowns.find((b) => b.details)?.details
-    ?.defenderMaxHp;
-  const playerMaxHp = [...aiBreakdowns.values()].find((b) => b.details)?.details
-    ?.defenderMaxHp;
+  const aiMaxHp =
+    playerBreakdowns.find((b) => b.details)?.details?.defenderMaxHp ??
+    [...aiBreakdowns.values()].find((b) => b.details)?.details?.attackerMaxHp ??
+    calculateBattleMaxHp({ generation, combatant: ai });
+  const playerMaxHp =
+    [...aiBreakdowns.values()].find((b) => b.details)?.details?.defenderMaxHp ??
+    playerBreakdowns.find((b) => b.details)?.details?.attackerMaxHp ??
+    calculateBattleMaxHp({ generation, combatant: player });
   // A current HP of 0 is the placeholder for "full HP", which the calc reads that way too.
-  const aiHp = input.aiHp > 0 ? input.aiHp : (aiMaxHp ?? input.aiHp);
-  const playerHp =
-    input.playerHp > 0 ? input.playerHp : (playerMaxHp ?? input.playerHp);
+  const aiHp = input.aiHp > 0 ? input.aiHp : aiMaxHp;
+  const playerHp = input.playerHp > 0 ? input.playerHp : playerMaxHp;
 
   return {
     aiSpecies: ai.species,
     aiHp,
-    aiMaxHp: aiMaxHp ?? aiHp,
+    aiMaxHp,
     aiSpeed: calculateBattleSpeed({
       generation,
       combatant: ai,
@@ -256,7 +259,7 @@ function buildAiContext(
     aiStatus: ai.status,
     aiAttackStage: ai.boosts.atk,
     playerHp,
-    playerMaxHp: playerMaxHp ?? playerHp,
+    playerMaxHp,
     playerSpeed: calculateBattleSpeed({
       generation,
       combatant: player,

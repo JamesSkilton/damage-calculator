@@ -22,10 +22,14 @@ export function snapshotBattlePlanStep(
     boostsById,
     typesById,
     maxHpById,
+    chargingMoves,
   } = state;
   const { stepEvents, stepHealing, currentField } = state;
   return {
     ...step,
+    chargingMoves: Object.fromEntries(
+      [...chargingMoves].map(([id, charge]) => [id, charge.move]),
+    ),
     itemEvents: stepEvents,
     healing: stepHealing,
     field: currentField,

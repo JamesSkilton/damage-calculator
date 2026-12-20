@@ -159,6 +159,12 @@ export interface BattlePlanStepResult {
   activePokemonLabel?: string;
   /** This action was prevented by flinching. */
   flinched?: boolean;
+  /** Ongoing two-turn moves, keyed by Pokémon ID. */
+  chargingMoves: Readonly<Record<string, BattlePlanMove>>;
+  /** The move charged or missed a semi-invulnerable target instead of dealing damage. */
+  movePhase?: 'charging' | 'missed';
+  /** Effective move power for a hit against a semi-invulnerable target. */
+  damageBasePower?: number;
   error?: string;
 }
 

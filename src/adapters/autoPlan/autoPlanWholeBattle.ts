@@ -15,7 +15,10 @@ import {
   type OrderedFullBattleTrialRunner,
 } from './autoPlanLoadout';
 import { safetyTierLabel, unknownOpponentInfo } from './autoPlanMoves';
-import { getRiskSourcesFromTrace } from './autoPlanNotes';
+import {
+  getRiskSourcesFromTrace,
+  opponentMoveSelectionNote,
+} from './autoPlanNotes';
 import {
   fullPlanLoadoutBudgetReached,
   fullPlanSearchCosts,
@@ -60,11 +63,12 @@ export function buildFullAutoPlan(
   onProgress?: (progress: AutoPlanProgress) => void,
   onCandidate?: (plan: AutoPlanResult) => void,
 ): AutoPlanResult {
+  const responseNote = opponentMoveSelectionNote(input);
   const searchNodeBudget = resolveFullPlanSearchBudget(input.searchNodeBudget);
   const requested = input.safety ?? 'any';
   const requestedTiers: AutoPlanSafety[] =
     requested === 'crit-safe'
-      ? ['crit-safe', 'no-death', 'any']
+      ? ['crit-safe']
       : requested === 'no-death'
         ? ['no-death', 'any']
         : ['any'];
@@ -72,9 +76,7 @@ export function buildFullAutoPlan(
     requested === 'crit-safe'
       ? unknownOpponentInfo(input.generation, input.defenderRoster)
       : [];
-  const tiers = unknownInfo.length
-    ? requestedTiers.filter((tier) => tier !== 'crit-safe')
-    : requestedTiers;
+  const tiers = unknownInfo.length ? [] : requestedTiers;
   const requestedWidth = Number.isFinite(input.beamWidth)
     ? Math.max(1, Math.min(10, Math.floor(input.beamWidth!)))
     : 3;
@@ -86,6 +88,10 @@ export function buildFullAutoPlan(
   const report = (message: string) =>
     onProgress?.({ message, completed, skipped, total });
   report('Preparing search');
+  if (unknownInfo.length) {
+    report('Search complete');
+    return uncertifiedCritSafePlan(input, unknownInfo);
+  }
   const minimumNodeBudget = Math.max(
     1,
     Math.floor(searchNodeBudget / beamWidths.length),
@@ -185,6 +191,7 @@ export function buildFullAutoPlan(
         riskSources: allRiskSources,
         notes: [
           ...plan.notes,
+          ...(responseNote ? [responseNote] : []),
           ...(fullPlanLoadoutBudgetReached.has(plan)
             ? [
                 `Whole-battle item search reached its ${fullPlanLoadoutBudgetReached.get(plan)}-replan budget; returning the best loadout found so far.`,
@@ -222,11 +229,12 @@ export async function buildFullAutoPlanParallel(
   onCandidate?: (plan: AutoPlanResult) => void,
   onFallback?: (reason: string) => void,
 ): Promise<AutoPlanResult> {
+  const responseNote = opponentMoveSelectionNote(input);
   const searchNodeBudget = resolveFullPlanSearchBudget(input.searchNodeBudget);
   const requested = input.safety ?? 'any';
   const requestedTiers: AutoPlanSafety[] =
     requested === 'crit-safe'
-      ? ['crit-safe', 'no-death', 'any']
+      ? ['crit-safe']
       : requested === 'no-death'
         ? ['no-death', 'any']
         : ['any'];
@@ -234,9 +242,7 @@ export async function buildFullAutoPlanParallel(
     requested === 'crit-safe'
       ? unknownOpponentInfo(input.generation, input.defenderRoster)
       : [];
-  const tiers = unknownInfo.length
-    ? requestedTiers.filter((tier) => tier !== 'crit-safe')
-    : requestedTiers;
+  const tiers = unknownInfo.length ? [] : requestedTiers;
   const requestedWidth = Number.isFinite(input.beamWidth)
     ? Math.max(1, Math.min(10, Math.floor(input.beamWidth!)))
     : 3;
@@ -249,6 +255,10 @@ export async function buildFullAutoPlanParallel(
   const report = (message: string) =>
     onProgress?.({ message, completed, skipped, total });
   report('Preparing search');
+  if (unknownInfo.length) {
+    report('Search complete');
+    return uncertifiedCritSafePlan(input, unknownInfo);
+  }
   const minimumNodeBudget = Math.max(
     1,
     Math.floor(searchNodeBudget / beamWidths.length),
@@ -353,6 +363,7 @@ export async function buildFullAutoPlanParallel(
         riskSources: allRiskSources,
         notes: [
           ...plan.notes,
+          ...(responseNote ? [responseNote] : []),
           ...(fullPlanLoadoutBudgetReached.has(plan)
             ? [
                 `Whole-battle item search reached its ${fullPlanLoadoutBudgetReached.get(plan)}-replan budget; returning the best loadout found so far.`,
@@ -386,4 +397,27 @@ export async function buildFullAutoPlanParallel(
     }
   }
   return last!;
+}
+
+function uncertifiedCritSafePlan(
+  input: FullAutoPlanInput,
+  unknownInfo: readonly string[],
+): AutoPlanResult {
+  const riskSources = unknownInfo.map(
+    (detail) => `Zero-risk cannot be certified because ${detail}.`,
+  );
+  return {
+    actions: [],
+    attackerItem: input.attackerRoster.find(
+      (entry) => entry.id === input.attackerRosterId,
+    )?.combatant.item,
+    outcome: 'no-ko',
+    turns: 0,
+    notes: [
+      `No crit-safe plan can be certified because ${unknownInfo.join(' and ')}.`,
+    ],
+    itemChanges: {},
+    decisionTrace: [],
+    riskSources,
+  };
 }

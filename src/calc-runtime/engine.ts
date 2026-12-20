@@ -181,6 +181,16 @@ export function isBattleGrounded({
   );
 }
 
+export function calculateBattleMaxHp({
+  generation: generationNumber,
+  combatant,
+}: {
+  generation: BattleCombatant['generation'];
+  combatant: BattleCombatant;
+}): number {
+  return createPokemon(getGeneration(generationNumber), combatant).maxHP();
+}
+
 export interface EndOfTurnResidual {
   maxHp: number;
   /** HP lost at end of turn; negative when the Pokémon heals. */

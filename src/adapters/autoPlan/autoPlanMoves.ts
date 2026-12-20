@@ -12,7 +12,7 @@ import { cachedBattleCalcBreakdowns } from './autoPlanCache';
 import { getMovePriority } from '../movePriority';
 import { getInflictedStatus } from '../moveStatus';
 import { predictAiGraph } from '../runAndBunAi';
-import type { AutoPlanSafety } from './autoPlan.types';
+import type { AutoPlanOpponentMoves, AutoPlanSafety } from './autoPlan.types';
 
 export const CHOICE_ITEMS = new Set([
   'Choice Band',
@@ -268,6 +268,7 @@ interface DefenderChoiceInput {
   berry: 'yes' | 'no' | 'maybe';
   useRunAndBunAi: boolean;
   useCurrentTypes?: boolean;
+  requireProbabilities?: boolean;
 }
 
 interface RankedDefenderMove {
@@ -299,6 +300,11 @@ export function rankDefenderMoves(
       },
       { cacheDamageBreakdowns: true },
     );
+    if (input.requireProbabilities && prediction.unsupported.length) {
+      throw new Error(
+        `Cannot apply opponent move probabilities: ${prediction.unsupported.join('; ')}.`,
+      );
+    }
     const ranked = prediction.moves.flatMap((predictionMove) => {
       const move = moves.find(
         (candidate) => candidate.name === predictionMove.name,
@@ -306,6 +312,11 @@ export function rankDefenderMoves(
       return move ? [{ move, score: predictionMove.chance }] : [];
     });
     if (ranked.length) return ranked;
+  }
+  if (input.requireProbabilities) {
+    throw new Error(
+      'Cannot determine opponent move probabilities for this turn.',
+    );
   }
   const breakdowns = cachedBattleCalcBreakdowns({
     generation: input.generation,
@@ -329,8 +340,22 @@ export function rankDefenderMoves(
 export function selectDefenderMoves(
   ranked: readonly RankedDefenderMove[],
   safety: AutoPlanSafety | undefined,
+  selection?: AutoPlanOpponentMoves,
 ): BattlePlanMove[] {
   if (safety === 'crit-safe') return ranked.map(({ move }) => move);
+  if (safety === 'no-death' && selection && ranked.length) {
+    const highest = Math.max(...ranked.map(({ score }) => score));
+    const cutoff =
+      selection.mode === 'most-likely'
+        ? highest
+        : selection.minimumPercent / 100;
+    const qualifying = ranked.filter(({ score }) => score >= cutoff);
+    return (
+      qualifying.length
+        ? qualifying
+        : ranked.filter(({ score }) => score === highest)
+    ).map(({ move }) => move);
+  }
   const limit = safety === 'no-death' ? 3 : 1;
   const selected = ranked.slice(0, limit);
   const cutoffScore = selected.at(-1)?.score;

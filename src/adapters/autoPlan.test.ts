@@ -11,6 +11,11 @@ import {
 } from './autoPlan';
 import { camperGavi } from './fixtures/camperGavi';
 import { planSegment } from './autoPlan/autoPlanTactical';
+import {
+  rankDefenderMoves,
+  selectDefenderMoves,
+} from './autoPlan/autoPlanMoves';
+import { legacyParityFixtures } from './tests/legacyParity.fixtures';
 import { buildFullAutoPlanAtSafety } from './autoPlan/autoPlanBattleSearch';
 import {
   rankLoadoutItemChoices,
@@ -443,6 +448,205 @@ describe('counter estimates', () => {
 });
 
 describe('Auto Plan baseline regressions', () => {
+  it('plans both turns of a charging move and ignores the avoided opponent hit', () => {
+    const input = createInput(['Fly'], ['Tackle'], {
+      species: 'Snorlax',
+      name: 'Snorlax',
+      types: ['Normal'],
+      ability: 'Immunity',
+      item: undefined,
+      currentHp: 1,
+    });
+    const result = buildAutoPlan({
+      ...input,
+      safety: 'no-death',
+      availableItems: [],
+    });
+    const attackerMoves = result.actions.filter(
+      (action) => action.actor === 'attacker' && action.type === 'move',
+    );
+    expect(result.safetyTierAchieved).toBe('no-death');
+    expect(result.turns).toBe(2);
+    expect(attackerMoves.map((action) => action.type === 'move' && action.move.name)).toEqual([
+      'Fly',
+      'Fly',
+    ]);
+    const steps = buildBattlePlanResults({ ...input, actions: result.actions });
+    expect(steps.some((step) => step.action.actor === 'defender' && step.movePhase === 'missed')).toBe(true);
+    expect(steps.at(-1)?.defenderHp.max).toBe(0);
+  });
+
+  it('filters actual AI predictions by probability and retains a most-likely fallback', () => {
+    const { input } = legacyParityFixtures.find(
+      (fixture) => fixture.id === 'gen9-comet-punch',
+    )!;
+    const ranked = rankDefenderMoves({
+      generation: 9,
+      ai: { ...input.attacker, item: undefined, currentHp: 100 },
+      player: { ...input.defender, currentHp: 100 },
+      field: input.field,
+      aiMoves: [move('Toxic'), move('Tackle')],
+      playerMoves: [move('Tackle')],
+      firstTurnOut: true,
+      berry: 'no',
+      useRunAndBunAi: true,
+      requireProbabilities: true,
+    });
+    const names = (selection?: Parameters<typeof selectDefenderMoves>[2]) =>
+      selectDefenderMoves(ranked, 'no-death', selection).map((m) => m.name);
+    expect(names()).toEqual(['Tackle', 'Toxic']);
+    expect(names({ mode: 'most-likely' })).toEqual(['Tackle']);
+    expect(names({ mode: 'threshold', minimumPercent: 10 })).toEqual([
+      'Tackle',
+      'Toxic',
+    ]);
+    expect(names({ mode: 'threshold', minimumPercent: 11 })).toEqual([
+      'Tackle',
+    ]);
+    expect(names({ mode: 'threshold', minimumPercent: 95 })).toEqual([
+      'Tackle',
+    ]);
+    expect(
+      selectDefenderMoves(ranked, 'crit-safe', { mode: 'most-likely' }).map(
+        (m) => m.name,
+      ),
+    ).toEqual(['Tackle', 'Toxic']);
+    const tied = [
+      { move: move('Tackle'), score: 0.4 },
+      { move: move('Scratch'), score: 0.4 },
+      { move: move('Growl'), score: 0.2 },
+    ];
+    expect(
+      selectDefenderMoves(tied, 'no-death', { mode: 'most-likely' }).map(
+        (m) => m.name,
+      ),
+    ).toEqual(['Tackle', 'Scratch']);
+  });
+
+  it('applies probability selection to tactical opponent responses', () => {
+    const { input: fixture } = legacyParityFixtures.find(
+      (item) => item.id === 'gen9-comet-punch',
+    )!;
+    const base = createInput(['V-create'], ['Tackle', 'Toxic']);
+    const attacker = {
+      ...fixture.defender,
+      currentHp: 100,
+      moves: ['V-create'],
+    };
+    const defender = {
+      ...fixture.attacker,
+      currentHp: 100,
+      item: undefined,
+      moves: ['Tackle', 'Toxic'],
+    };
+    const input: AutoPlanInput = {
+      ...base,
+      attacker,
+      defender,
+      field: fixture.field,
+      attackerRoster: [{ ...base.attackerRoster[0], combatant: attacker }],
+      defenderRoster: [{ ...base.defenderRoster[0], combatant: defender }],
+      useRunAndBunAi: true,
+      safety: 'no-death',
+    };
+    const responses = (opponentMoves: AutoPlanInput['opponentMoves']) => {
+      const trace =
+        buildAutoPlan({ ...input, opponentMoves }).decisionTrace ?? [];
+      return trace
+        .filter(
+          (entry) =>
+            entry.decision === 'opponent response (no-death) on turn 1',
+        )
+        .map((entry) => entry.option);
+    };
+    expect(
+      responses(undefined).some((option) => option.includes('Toxic')),
+    ).toBe(true);
+    expect(
+      responses({ mode: 'most-likely' }).some((option) =>
+        option.includes('Toxic'),
+      ),
+    ).toBe(false);
+    expect(
+      responses({ mode: 'threshold', minimumPercent: 5 }).some((option) =>
+        option.includes('Toxic'),
+      ),
+    ).toBe(true);
+    expect(
+      responses({ mode: 'threshold', minimumPercent: 20 }).some((option) =>
+        option.includes('Toxic'),
+      ),
+    ).toBe(false);
+  });
+
+  it('reports the restricted no-death response setting in a whole-battle plan', () => {
+    const input = createInput(['Thunderbolt'], ['Tackle'], {
+      species: 'Magikarp',
+      types: ['Water'],
+      ability: 'Swift Swim',
+    });
+    const plan = buildFullAutoPlan({
+      ...input,
+      useRunAndBunAi: true,
+      safety: 'no-death',
+      opponentMoves: { mode: 'threshold', minimumPercent: 20 },
+      beamWidth: 1,
+      availableItems: [],
+    });
+    expect(plan.notes).toContain(
+      'No-death checks opponent moves with at least 20% predicted probability, or the most likely moves if none qualify; other moves may cause a faint.',
+    );
+    expect(plan.safetyTierAchieved).toBe('no-death');
+  });
+
+  it('can plan with probability filtering when another roster member has no moves', () => {
+    const input = createInput(['Thunderbolt'], ['Tackle'], {
+      species: 'Magikarp',
+      types: ['Water'],
+      ability: 'Swift Swim',
+    });
+    const plan = buildFullAutoPlan({
+      ...input,
+      attackerRoster: [
+        ...input.attackerRoster,
+        {
+          ...input.attackerRoster[0],
+          id: 'no-moves',
+          moves: [],
+          combatant: { ...input.attacker, currentHp: 0, moves: [] },
+        },
+      ],
+      useRunAndBunAi: true,
+      safety: 'no-death',
+      opponentMoves: { mode: 'most-likely' },
+      beamWidth: 1,
+      availableItems: [],
+    });
+
+    expect(plan.safetyTierAchieved).toBe('no-death');
+    expect(plan.matchupMatrix?.d['no-moves'].safe).toBe(false);
+  });
+
+  it('rejects probability settings when the AI cannot predict an opponent move', () => {
+    const { input } = legacyParityFixtures.find(
+      (fixture) => fixture.id === 'gen9-comet-punch',
+    )!;
+    expect(() =>
+      rankDefenderMoves({
+        generation: 9,
+        ai: input.attacker,
+        player: input.defender,
+        field: input.field,
+        aiMoves: [move('Belch'), move('Tackle')],
+        playerMoves: [move('Tackle')],
+        firstTurnOut: true,
+        berry: 'maybe',
+        useRunAndBunAi: true,
+        requireProbabilities: true,
+      }),
+    ).toThrow(/Cannot apply opponent move probabilities.*Belch/);
+  });
+
   it('counts an unset combatant HP as full HP when deriving safe answers', () => {
     const easy = createInput(['Thunderbolt'], ['Tackle'], {
       species: 'Magikarp',
@@ -640,6 +844,8 @@ describe('Auto Plan baseline regressions', () => {
       defenderRoster: [{ ...input.defenderRoster[0], combatant: defender }],
     });
 
+    expect(plan.outcome).toBe('no-ko');
+    expect(plan.actions).toEqual([]);
     expect(plan.safetyTierAchieved).not.toBe('crit-safe');
     expect(plan.notes.join(' ')).toContain("Defender's ability is unspecified");
     expect(plan.notes.join(' ')).not.toContain('held item is unspecified');
@@ -2027,6 +2233,32 @@ describe('buildFullAutoPlan', () => {
     });
   });
 
+  it('does not return a lower-tier line when crit-safe cannot be certified', () => {
+    const input = createInput(['Thunderbolt'], ['Tackle']);
+    const defender = {
+      ...input.defender,
+      ability: undefined,
+    };
+    const plan = buildFullAutoPlan({
+      generation: input.generation,
+      field: input.field,
+      attackerRoster: input.attackerRoster,
+      defenderRoster: [{ ...input.defenderRoster[0], combatant: defender }],
+      attackerRosterId: input.attackerRosterId,
+      defenderRosterId: input.defenderRosterId,
+      useRunAndBunAi: false,
+      safety: 'crit-safe',
+      availableItems: [],
+    });
+
+    expect(plan.outcome).toBe('no-ko');
+    expect(plan.actions).toEqual([]);
+    expect(plan.safetyTierAchieved).toBeUndefined();
+    expect(plan.riskSources?.join(' ')).toContain(
+      "Defender's ability is unspecified",
+    );
+  });
+
   it('marks fallback checks skipped when the requested tier succeeds', () => {
     const base = createInput(['Tackle'], [], { currentHp: 1 });
     const progress: AutoPlanProgress[] = [];
@@ -2721,7 +2953,7 @@ describe('buildFullAutoPlan', () => {
         counterCandidateLimit: 4,
         availableItems: [],
       };
-      const plan = buildFullAutoPlanAtSafety(input, 1500, new Map(), new Map());
+      const plan = buildFullAutoPlanAtSafety(input, 6000, new Map(), new Map());
       expect(plan.outcome).toBe('guaranteed-ko');
       expect(
         plan.conditionalPlan?.responses.map((r) => r.opponentMove),
@@ -2764,7 +2996,7 @@ describe('buildFullAutoPlan', () => {
           .safetyTierAchieved,
       ).not.toBe('no-death');
       expect(
-        buildFullAutoPlan({ ...fixedTeam, searchNodeBudget: 3000 })
+        buildFullAutoPlan({ ...fixedTeam, searchNodeBudget: 6000 })
           .safetyTierAchieved,
       ).toBe('no-death');
     }, 30000);
@@ -2953,6 +3185,17 @@ describe('buildFullAutoPlan', () => {
         }),
       ]),
     );
+    const defenderMoves = [
+      ...plan.actions,
+      ...(plan.conditionalPlan?.responses.flatMap(({ actions }) => actions) ??
+        []),
+    ].filter((action) => action.actor === 'defender' && action.type === 'move');
+    expect(defenderMoves.length).toBeGreaterThan(0);
+    expect(
+      defenderMoves.every(
+        (action) => action.type === 'move' && action.move.isCrit,
+      ),
+    ).toBe(true);
   });
 
   it('does not treat an immunity to only the predicted move as a zero-risk switch', () => {

@@ -23,6 +23,7 @@ export type ResolvedBattlePlanStep = Omit<
   | 'maxHp'
   | 'itemEvents'
   | 'healing'
+  | 'chargingMoves'
 >;
 
 export function createHpRange(min: number, max: number): BattlePlanHpRange {

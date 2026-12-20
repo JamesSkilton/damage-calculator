@@ -3,6 +3,29 @@ import { chooseAiSwitchIn, predictAiGraph } from './runAndBunAi';
 import { legacyParityFixtures } from './tests/legacyParity.fixtures';
 
 describe('predictAiGraph', () => {
+  it('predicts moves at full HP even when the player has no moves', () => {
+    const { input } = legacyParityFixtures.find(
+      (item) => item.id === 'gen9-comet-punch',
+    )!;
+    const graph = predictAiGraph({
+      generation: 9,
+      ai: { ...input.attacker, currentHp: 0 },
+      player: { ...input.defender, currentHp: 0 },
+      field: input.field,
+      aiHp: 0,
+      playerHp: 0,
+      aiMoves: ['Tackle', 'Toxic'],
+      playerMoves: [],
+      firstTurnOut: true,
+    });
+
+    expect(graph.unsupported).toEqual([]);
+    expect(graph.moves.map((move) => move.name)).toEqual(['Tackle', 'Toxic']);
+    expect(graph.moves.reduce((sum, move) => sum + move.chance, 0)).toBeCloseTo(
+      1,
+    );
+  });
+
   it('calculates exact move probabilities from the battle context', () => {
     const { input } = legacyParityFixtures.find(
       (item) => item.id === 'gen9-comet-punch',

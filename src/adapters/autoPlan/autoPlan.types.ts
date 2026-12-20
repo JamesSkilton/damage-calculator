@@ -17,6 +17,9 @@ export interface AvailableItem {
   quantity: number;
 }
 
+export type AutoPlanOpponentMoves =
+  { mode: 'most-likely' } | { mode: 'threshold'; minimumPercent: number };
+
 export interface AutoPlanInput {
   generation: BattleGeneration;
   attacker: BattleCombatant;
@@ -32,6 +35,8 @@ export interface AutoPlanInput {
   useRunAndBunAi: boolean;
   /** Risk the plan may take with fainting. Defaults to `any`. */
   safety?: AutoPlanSafety;
+  /** Override the no-death tier's predicted opponent responses. */
+  opponentMoves?: AutoPlanOpponentMoves;
   /** Whether the attacker is on its first turn after switching in. Defaults to true. */
   attackerFirstTurnOut?: boolean;
   /** Whether the defender is on its first turn after switching in. Defaults to true. */
@@ -65,6 +70,8 @@ export interface FullAutoPlanInput {
   lockStartingAttacker?: boolean;
   /** Risk the plan may take with fainting. Defaults to `any`. */
   safety?: AutoPlanSafety;
+  /** Override the no-death tier's predicted opponent responses. */
+  opponentMoves?: AutoPlanOpponentMoves;
   /** Items available for pre-battle assignment; bag items are not used mid-fight. */
   availableItems?: readonly AvailableItem[];
   /** Next trainer's roster for pre-battle item lookahead in continued sequences. */

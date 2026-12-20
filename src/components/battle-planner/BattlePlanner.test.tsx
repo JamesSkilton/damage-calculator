@@ -965,6 +965,7 @@ describe('battle planner turn summary', () => {
     fireEvent.change(screen.getByLabelText('Auto plan safety'), {
       target: { value: 'no-death' },
     });
+
     fireEvent.click(screen.getByRole('button', { name: 'Auto plan battle' }));
     const worker = TestPlannerWorker.latest;
     worker.send({
@@ -1041,6 +1042,249 @@ describe('battle planner turn summary', () => {
     await waitFor(() =>
       expect(screen.getByText(/copy it manually/)).toBeVisible(),
     );
+    unmount();
+  });
+
+  it('restores and submits the opponent probability threshold from a summary', () => {
+    vi.stubGlobal('Worker', TestPlannerWorker);
+    const savedInput: FullAutoPlanInput = {
+      ...base,
+      useRunAndBunAi: true,
+      safety: 'no-death',
+      opponentMoves: { mode: 'threshold', minimumPercent: 15 },
+    };
+    const summary = JSON.stringify({
+      format: 'battle-plan-diagnostic-v1',
+      currentBattle: { input: savedInput, actions: [] },
+    });
+    const { unmount } = render(
+      <BattlePlanner
+        {...base}
+        availableMoves={[]}
+        attackerMoves={[move]}
+        defenderMoves={[]}
+        actions={[]}
+        onActionsChange={() => {}}
+        onBack={() => {}}
+      />,
+    );
+    fireEvent.click(screen.getByText('Open a plan summary'));
+    fireEvent.change(screen.getByLabelText('Or paste summary JSON'), {
+      target: { value: summary },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Open summary' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Auto plan' }));
+    expect(screen.getByLabelText('Opponent moves considered')).toHaveValue(
+      'threshold',
+    );
+    fireEvent.change(screen.getByLabelText('Opponent moves considered'), {
+      target: { value: 'most-likely' },
+    });
+    expect(
+      screen.queryByLabelText('Ignore moves below (%)'),
+    ).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Opponent moves considered'), {
+      target: { value: 'threshold' },
+    });
+    const threshold = screen.getByLabelText('Ignore moves below (%)');
+    expect(threshold).toHaveValue(15);
+    fireEvent.change(threshold, { target: { value: '101' } });
+    expect(
+      screen.getByRole('button', { name: 'Auto plan battle' }),
+    ).toBeDisabled();
+    fireEvent.change(threshold, { target: { value: '25' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Auto plan battle' }));
+    expect(
+      TestPlannerWorker.latest.postMessage.mock.calls[0][0].opponentMoves,
+    ).toEqual({
+      mode: 'threshold',
+      minimumPercent: 25,
+    });
+    unmount();
+  });
+
+  it('opens either saved line with its setup without replacing the current battle', () => {
+    const savedInput: FullAutoPlanInput = {
+      ...base,
+      useRunAndBunAi: false,
+      safety: 'any',
+      beamWidth: 3,
+      searchNodeBudget: 3000,
+      availableItems: [],
+    };
+    const summary = JSON.stringify({
+      format: 'battle-plan-diagnostic-v1',
+      fightName: 'Saved fight',
+      currentBattle: { input: savedInput, actions: [hit, end] },
+      lastAutoPlan: {
+        fightName: 'Saved auto fight',
+        input: savedInput,
+        result: {
+          startingAttackerId: 'attacker',
+          itemChanges: { attacker: 'Silk Scarf' },
+          actions: [{ ...hit, id: 'auto-hit' }, end],
+        },
+      },
+    });
+
+    const onActionsChange = vi.fn();
+    const { unmount } = render(
+      <BattlePlanner
+        {...base}
+        availableMoves={[]}
+        attackerMoves={[move]}
+        defenderMoves={[]}
+        actions={[]}
+        onActionsChange={onActionsChange}
+        onBack={() => {}}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Auto plan' }));
+    fireEvent.change(screen.getByLabelText('Auto plan safety'), {
+      target: { value: 'crit-safe' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    fireEvent.click(screen.getByText('Open a plan summary'));
+    fireEvent.change(screen.getByLabelText('Or paste summary JSON'), {
+      target: { value: summary },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Open summary' }));
+    let activePlanner = within(
+      screen.getByRole('region', { name: 'Battle planner' }),
+    );
+    fireEvent.click(activePlanner.getByText('Share plan summary'));
+    fireEvent.click(
+      activePlanner.getByRole('button', { name: 'Generate summary' }),
+    );
+    let restored = JSON.parse(
+      (activePlanner.getByLabelText('Plan summary') as HTMLTextAreaElement)
+        .value,
+    );
+    expect(restored.fightName).toBe('Saved fight');
+    expect(
+      restored.currentBattle.actions.map(
+        (action: BattlePlanAction) => action.id,
+      ),
+    ).toEqual(['hit', 'end']);
+    expect(restored.currentBattle.input.searchNodeBudget).toBe(3000);
+    expect(onActionsChange).not.toHaveBeenCalled();
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Return to current battle' }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Auto plan' }));
+    expect(screen.getByLabelText('Auto plan safety')).toHaveValue('crit-safe');
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    fireEvent.change(screen.getByLabelText('Or paste summary JSON'), {
+      target: { value: summary },
+    });
+    fireEvent.change(screen.getByLabelText('Line to open'), {
+      target: { value: 'auto' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Open summary' }));
+    activePlanner = within(
+      screen.getByRole('region', { name: 'Battle planner' }),
+    );
+    fireEvent.click(activePlanner.getByText('Share plan summary'));
+    fireEvent.click(
+      activePlanner.getByRole('button', { name: 'Generate summary' }),
+    );
+    restored = JSON.parse(
+      (activePlanner.getByLabelText('Plan summary') as HTMLTextAreaElement)
+        .value,
+    );
+    expect(restored.fightName).toBe('Saved auto fight');
+    expect(restored.currentBattle.actions[0].id).toBe('auto-hit');
+    expect(restored.currentBattle.input.attackerRoster[0].combatant.item).toBe(
+      'Silk Scarf',
+    );
+    expect(onActionsChange).not.toHaveBeenCalled();
+    unmount();
+  });
+
+  it('reports an invalid summary without changing the current plan', () => {
+    const onActionsChange = vi.fn();
+    const { unmount } = render(
+      <BattlePlanner
+        {...base}
+        availableMoves={[]}
+        attackerMoves={[move]}
+        defenderMoves={[]}
+        actions={[hit]}
+        onActionsChange={onActionsChange}
+        onBack={() => {}}
+      />,
+    );
+    fireEvent.click(screen.getByText('Open a plan summary'));
+    fireEvent.change(screen.getByLabelText('Or paste summary JSON'), {
+      target: { value: '{bad json' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Open summary' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('not valid JSON');
+    fireEvent.change(screen.getByLabelText('Or paste summary JSON'), {
+      target: {
+        value: JSON.stringify({
+          format: 'battle-plan-diagnostic-v1',
+          currentBattle: {
+            input: { ...base, useRunAndBunAi: false },
+            actions: [
+              {
+                id: 'bad-switch',
+                actor: 'attacker',
+                type: 'switch',
+                targetPokemonId: 'missing',
+              },
+            ],
+          },
+        }),
+      },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Open summary' }));
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Unknown switch target',
+    );
+    fireEvent.change(screen.getByLabelText('Line to open'), {
+      target: { value: 'auto' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Open summary' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('Last auto plan');
+    expect(onActionsChange).not.toHaveBeenCalled();
+    unmount();
+  });
+
+  it('opens a summary from a JSON file', async () => {
+    const savedInput: FullAutoPlanInput = {
+      ...base,
+      useRunAndBunAi: false,
+    };
+    const content = JSON.stringify({
+      format: 'battle-plan-diagnostic-v1',
+      fightName: 'File fight',
+      currentBattle: { input: savedInput, actions: [hit, end] },
+    });
+    const file = new File([content], 'plan.json', {
+      type: 'application/json',
+    });
+    Object.defineProperty(file, 'text', {
+      value: () => Promise.resolve(content),
+    });
+    const { unmount } = render(
+      <BattlePlanner
+        {...base}
+        availableMoves={[]}
+        attackerMoves={[move]}
+        defenderMoves={[]}
+        actions={[]}
+        onActionsChange={() => {}}
+        onBack={() => {}}
+      />,
+    );
+    fireEvent.click(screen.getByText('Open a plan summary'));
+    fireEvent.change(screen.getByLabelText('Summary JSON file'), {
+      target: { files: [file] },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Open summary' }));
+    await screen.findByRole('button', { name: 'Return to current battle' });
     unmount();
   });
 

@@ -5,9 +5,31 @@ import type {
 } from 'domain/battlePlan';
 import type {
   AutoPlanDecisionTraceEntry,
+  AutoPlanInput,
   FullAutoPlanInput,
 } from './autoPlan.types';
 import type { BattleState } from './autoPlanState';
+
+export function opponentMoveSelectionNote(
+  input: Pick<AutoPlanInput, 'safety' | 'opponentMoves' | 'useRunAndBunAi'>,
+): string | undefined {
+  const selection = input.opponentMoves;
+  if (!selection || input.safety !== 'no-death') return undefined;
+  if (!input.useRunAndBunAi)
+    throw new Error(
+      'Opponent move probability settings require the Run & Bun AI.',
+    );
+  if (
+    selection.mode === 'threshold' &&
+    (!Number.isFinite(selection.minimumPercent) ||
+      selection.minimumPercent < 0 ||
+      selection.minimumPercent > 100)
+  )
+    throw new Error('Opponent move probability must be between 0 and 100%.');
+  return selection.mode === 'most-likely'
+    ? 'No-death checks only the most likely opponent moves (including ties); other moves may cause a faint.'
+    : `No-death checks opponent moves with at least ${selection.minimumPercent}% predicted probability, or the most likely moves if none qualify; other moves may cause a faint.`;
+}
 
 export function accuracyNotes(actions: readonly BattlePlanAction[]): string[] {
   const notes = ['Assumes all moves hit; move accuracy is not modeled.'];

@@ -149,7 +149,12 @@ export function searchWithItem(
 
   const strict = input.safety === 'no-death' || input.safety === 'crit-safe';
 
+  const pendingMove = (line: Line, id: string) =>
+    (line.results.at(-1) ?? historyResults.at(-1))?.chargingMoves?.[id];
+
   const chooseDefenderMoves = (line: Line): BattlePlanMove[] => {
+    const pending = pendingMove(line, defenderEntry.id);
+    if (pending) return [pending];
     const last = line.results.at(-1);
     const ranked = rankDefenderMoves({
       generation,
@@ -166,8 +171,10 @@ export function searchWithItem(
         'no',
       useRunAndBunAi: input.useRunAndBunAi,
       useCurrentTypes: Boolean(history),
+      requireProbabilities:
+        input.safety === 'no-death' && !!input.opponentMoves,
     });
-    return selectDefenderMoves(ranked, input.safety);
+    return selectDefenderMoves(ranked, input.safety, input.opponentMoves);
   };
 
   /** Plays one turn: both sides act in speed/priority order, then the turn closes unless the fight ended. */
@@ -527,12 +534,16 @@ export function searchWithItem(
                 line.actions.length === 0)),
         )
         .map((move) => ({ move }));
-      if (line.setupUsed === 0 && turn < maxTurns) {
+      const charging = pendingMove(line, attackerEntry.id);
+      if (charging) {
+        options.splice(0, options.length, { move: charging });
+      }
+      if (!charging && line.setupUsed === 0 && turn < maxTurns) {
         for (const move of usableSetup) {
           options.push({ move, setup: SETUP_MOVES[move.name] });
         }
       }
-      if (!locked && !line.statusUsed) {
+      if (!charging && !locked && !line.statusUsed) {
         for (const move of statusMoves) options.push({ move, status: true });
       }
       let rankedResponses: BattlePlanMove[] | undefined;
@@ -698,12 +709,16 @@ export function searchWithItem(
                 line.actions.length === 0)),
         )
         .map((move) => ({ move }));
-      if (line.setupUsed === 0 && turn < maxTurns) {
+      const charging = pendingMove(line, attackerEntry.id);
+      if (charging) {
+        options.splice(0, options.length, { move: charging });
+      }
+      if (!charging && line.setupUsed === 0 && turn < maxTurns) {
         for (const move of usableSetup) {
           options.push({ move, setup: SETUP_MOVES[move.name] });
         }
       }
-      if (!locked && !line.statusUsed) {
+      if (!charging && !locked && !line.statusUsed) {
         for (const move of statusMoves) options.push({ move, status: true });
       }
       for (const { move, setup, status } of options) {
@@ -790,6 +805,7 @@ export function searchWithItem(
             turn <= MAX_CHIP_TURNS &&
             child.setupUsed === 0 &&
             !child.statusUsed &&
+            !pendingMove(child, attackerEntry.id) &&
             child.results.every((step) => step.attackerHp.min > 0) &&
             (!chipLine ||
               lastDefenderHp(child) < lastDefenderHp(chipLine) ||

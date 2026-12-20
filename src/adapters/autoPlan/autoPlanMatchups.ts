@@ -161,6 +161,8 @@ export function analyzeMatchups(
         berry: 'no',
         useRunAndBunAi: input.useRunAndBunAi,
         useCurrentTypes,
+        requireProbabilities:
+          input.safety === 'no-death' && !!input.opponentMoves,
       });
       const attackerPriority = bestAttack?.move
         ? getMovePriority(generation, bestAttack.move.name)
@@ -170,6 +172,7 @@ export function analyzeMatchups(
       const responseMoves = selectDefenderMoves(
         rankedDefenderMoves,
         estimateSafety,
+        input.safety === 'no-death' ? input.opponentMoves : undefined,
       );
       const responseRisks = responseMoves.map((move) => {
         const worstMove = worstCaseMove(generation, move, estimateSafety);
@@ -241,6 +244,8 @@ export function analyzeMatchups(
             defenderMoves: opponentMoves,
             useRunAndBunAi: input.useRunAndBunAi,
             safety: estimateSafety,
+            opponentMoves:
+              input.safety === 'no-death' ? input.opponentMoves : undefined,
             attackerFirstTurnOut:
               currentState?.attackerId === attackerEntry.id
                 ? currentState.attackerFirstTurnOut

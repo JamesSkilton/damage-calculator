@@ -64,6 +64,27 @@ function createBattlePlanRunner(input: BattlePlanInput) {
       );
     }
 
+    if (action.type === 'switch' && state.chargingMoves.has(activeEntry.id)) {
+      if (
+        state.maxHpById.has(activeEntry.id) &&
+        state.getHp(activeEntry).max === 0
+      ) {
+        state.chargingMoves.delete(activeEntry.id);
+      } else {
+        return {
+          action,
+          damage: createHpRange(0, 0),
+          cumulativeDamage: state.cumulativeDamage,
+          attackerHp: state.attackerHp,
+          defenderHp: state.defenderHp,
+          targetHp: state.getHp(targetEntry),
+          targetMaxHp: state.maxHpById.get(targetEntry.id) ?? 0,
+          isKo: false,
+          error: `${activeEntry.label} must finish its two-turn move before switching.`,
+        };
+      }
+    }
+
     const setField = (field: BattlePlanInput['field']) => {
       state.currentField = field;
     };
@@ -91,6 +112,7 @@ function createBattlePlanRunner(input: BattlePlanInput) {
             });
     state.attackerHp = step.attackerHp;
     state.defenderHp = step.defenderHp;
+    if (action.type === 'end-turn' && !step.error) state.nextTurn();
     return step;
   };
 
@@ -99,11 +121,39 @@ function createBattlePlanRunner(input: BattlePlanInput) {
     state.stepHealing = [];
     if (action.type === 'move' && action.pokemonId) {
       if (state.activeIds[action.actor] !== action.pokemonId) {
+        const active = state.getActiveEntry(action.actor);
+        if (
+          active &&
+          state.chargingMoves.has(active.id) &&
+          (!state.maxHpById.has(active.id) || state.getHp(active).max > 0)
+        ) {
+          return snapshotBattlePlanStep(state, {
+            action,
+            damage: createHpRange(0, 0),
+            cumulativeDamage: state.cumulativeDamage,
+            attackerHp: state.attackerHp,
+            defenderHp: state.defenderHp,
+            targetHp: createHpRange(0, 0),
+            targetMaxHp: 0,
+            isKo: false,
+            error: `${active.label} must finish its two-turn move before switching.`,
+          });
+        }
         state.clearTrapsOnSwitch(state.activeIds[action.actor]);
       }
       state.activeIds[action.actor] = action.pokemonId;
     }
-    return snapshotBattlePlanStep(state, resolve(action));
+    const result = resolve(action);
+    for (const actor of ['attacker', 'defender'] as const) {
+      const active = state.getActiveEntry(actor);
+      if (
+        active &&
+        state.maxHpById.has(active.id) &&
+        state.getHp(active).max === 0
+      )
+        state.chargingMoves.delete(active.id);
+    }
+    return snapshotBattlePlanStep(state, result);
   };
   return { step, partyState: () => snapshotBattlePlanParty(state) };
 }

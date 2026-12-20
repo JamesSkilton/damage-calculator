@@ -10,6 +10,7 @@ import {
   faintProbabilityNote,
   getRiskSourcesFromResults,
   getRiskSourcesFromTrace,
+  opponentMoveSelectionNote,
 } from './autoPlan/autoPlanNotes';
 import { planSegment } from './autoPlan/autoPlanTactical';
 
@@ -18,6 +19,7 @@ export type {
   AutoPlanDecisionTraceEntry,
   AutoPlanHpDistribution,
   AutoPlanInput,
+  AutoPlanOpponentMoves,
   AutoPlanMatchupEstimate,
   AutoPlanOutcome,
   AutoPlanProgress,
@@ -33,10 +35,11 @@ export {
 } from './autoPlan/autoPlanWholeBattle';
 
 export function buildAutoPlan(input: AutoPlanInput): AutoPlanResult {
+  const responseNote = opponentMoveSelectionNote(input);
   const requested = input.safety ?? 'any';
   const requestedTiers: AutoPlanSafety[] =
     requested === 'crit-safe'
-      ? ['crit-safe', 'no-death', 'any']
+      ? ['crit-safe']
       : requested === 'no-death'
         ? ['no-death', 'any']
         : ['any'];
@@ -44,9 +47,24 @@ export function buildAutoPlan(input: AutoPlanInput): AutoPlanResult {
     requested === 'crit-safe'
       ? unknownOpponentInfo(input.generation, input.defenderRoster)
       : [];
-  const tiers = unknownInfo.length
-    ? requestedTiers.filter((tier) => tier !== 'crit-safe')
-    : requestedTiers;
+  if (unknownInfo.length) {
+    const riskSources = unknownInfo.map(
+      (detail) => `Zero-risk cannot be certified because ${detail}.`,
+    );
+    return {
+      actions: [],
+      attackerItem: input.attacker.item,
+      outcome: 'no-ko',
+      turns: 0,
+      notes: [
+        `No crit-safe plan can be certified because ${unknownInfo.join(' and ')}.`,
+      ],
+      itemChanges: {},
+      decisionTrace: [],
+      riskSources,
+    };
+  }
+  const tiers = requestedTiers;
   let last: AutoPlanResult | undefined;
   const attemptedTrace: AutoPlanDecisionTraceEntry[] = [];
   for (const tier of tiers) {
@@ -70,6 +88,7 @@ export function buildAutoPlan(input: AutoPlanInput): AutoPlanResult {
         riskSources: allRiskSources,
         notes: [
           ...plan.notes,
+          ...(responseNote ? [responseNote] : []),
           ...(plan.outcome === 'no-ko'
             ? [
                 `Search did not establish a complete ${safetyTierLabel(tier)} plan.`,
