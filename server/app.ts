@@ -1,6 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import express, { type NextFunction, type Request, type Response } from 'express';
-import { isUniqueViolation, query, withTransaction, type Db, type Queryable } from './db';
+import type { EntityManager } from 'typeorm';
+import { getOrm, isUniqueViolation, type Db } from './db';
+import type { PresetLibrary, UserPreset } from './entities';
+import { libraryRepository } from './libraryRepository';
+import { presetRepository } from './presetRepository';
 import { generateCode, hashCode } from './codes';
 import { corsMiddleware, rateLimit } from './middleware';
 import { createNuzlockeRouter } from './nuzlocke';
@@ -21,24 +25,7 @@ export interface AppOptions {
   trustProxy?: boolean;
 }
 
-interface LibraryRow {
-  id: string;
-  name: string;
-  revision: number;
-  created_at: string;
-  updated_at: string;
-  preset_count: number;
-  base_stats_json: string | null;
-  move_powers_json: string | null;
-}
-
-interface PresetRow {
-  id: string;
-  library_id: string;
-  payload_json: string;
-  created_at: string;
-  updated_at: string;
-}
+type LibraryRow = PresetLibrary & { preset_count: number };
 
 interface Problem {
   index: number;
@@ -56,21 +43,6 @@ class HttpError extends Error {
 
 const PROTECTED_FIELDS = ['id', 'libraryId', 'createdAt', 'updatedAt', 'remote'];
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const iso = (column: string) => `CONVERT(VARCHAR(23), ${column}, 126) + 'Z'`;
-
-const LIBRARY_SELECT = `
-  SELECT l.id, l.name, l.revision, l.base_stats_json, l.move_powers_json,
-         ${iso('l.created_at')} AS created_at,
-         ${iso('l.updated_at')} AS updated_at,
-         (SELECT COUNT(*) FROM user_presets p WHERE p.library_id = l.id) AS preset_count
-  FROM preset_libraries l`;
-
-const PRESET_SELECT = `
-  SELECT id, library_id, payload_json,
-         ${iso('created_at')} AS created_at,
-         ${iso('updated_at')} AS updated_at
-  FROM user_presets`;
-
 const asyncHandler =
   (handler: (req: Request, res: Response) => Promise<void>) =>
   (req: Request, res: Response, next: NextFunction) => {
@@ -88,8 +60,8 @@ export function createApp(db: Db, options: AppOptions = {}) {
   const toLibrary = (row: LibraryRow) => ({
     id: row.id.toLowerCase(),
     name: row.name,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
+    createdAt: row.created_at.toISOString(),
+    updatedAt: row.updated_at.toISOString(),
     revision: row.revision,
     presetCount: row.preset_count,
   });
@@ -97,27 +69,20 @@ export function createApp(db: Db, options: AppOptions = {}) {
   const toBaseStats = (row: LibraryRow) =>
     row.base_stats_json ? (JSON.parse(row.base_stats_json) as unknown[]) : [];
 
-  const toPreset = (row: PresetRow) => ({
+  const toPreset = (row: UserPreset) => ({
     ...(JSON.parse(row.payload_json) as StoredPreset),
     id: row.id.toLowerCase(),
     libraryId: row.library_id.toLowerCase(),
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
+    createdAt: row.created_at.toISOString(),
+    updatedAt: row.updated_at.toISOString(),
   });
 
-  const getLibrary = async (target: Queryable, id: string): Promise<LibraryRow> =>
-    (await query<LibraryRow>(target, `${LIBRARY_SELECT} WHERE l.id = @id`, { id })).rows[0];
+  const getLibrary = async (manager: EntityManager, id: string): Promise<LibraryRow> =>
+    (await libraryRepository(manager).find(id))!;
 
   const findByCode = async (code: string) => {
     const hash = hashCode(code);
-    const { rows } = await query<LibraryRow & { is_owner: number }>(
-      db,
-      `SELECT x.*, CASE WHEN o.id IS NULL THEN 0 ELSE 1 END AS is_owner
-       FROM (${LIBRARY_SELECT} WHERE l.read_code_hash = @hash OR l.owner_code_hash = @hash) x
-       LEFT JOIN preset_libraries o ON o.id = x.id AND o.owner_code_hash = @hash`,
-      { hash },
-    );
-    return rows[0] ? { row: rows[0], isOwner: rows[0].is_owner === 1 } : undefined;
+    return libraryRepository((await getOrm(db)).manager).findWithCountByCodeHash(hash);
   };
 
   const ownerLibrary = async (code: string): Promise<LibraryRow> => {
@@ -141,19 +106,13 @@ export function createApp(db: Db, options: AppOptions = {}) {
   };
 
   // Serializes writers per library and verifies the caller's revision.
-  const lockAndCheck = async (tx: Queryable, libraryId: string, revision: number) => {
-    const { rows } = await query<{ revision: number }>(
-      tx,
-      'SELECT revision FROM preset_libraries WITH (UPDLOCK, ROWLOCK) WHERE id = @id',
-      { id: libraryId },
-    );
-    if (rows[0]?.revision !== revision) throw new HttpError(409, 'Stale revision.');
+  const lockAndCheck = async (manager: EntityManager, libraryId: string, revision: number) => {
+    const row = await libraryRepository(manager).lock(libraryId);
+    if (row?.revision !== revision) throw new HttpError(409, 'Stale revision.');
   };
 
-  const bump = (tx: Queryable, libraryId: string) =>
-    query(tx, 'UPDATE preset_libraries SET revision = revision + 1, updated_at = SYSUTCDATETIME() WHERE id = @id', {
-      id: libraryId,
-    });
+  const bump = (manager: EntityManager, libraryId: string) =>
+    libraryRepository(manager).bump(libraryId);
 
   const router = express.Router();
 
@@ -167,13 +126,9 @@ export function createApp(db: Db, options: AppOptions = {}) {
       const readCode = generateCode('reader');
       const ownerCode = generateCode('owner');
       const id = randomUUID();
-      await query(
-        db,
-        `INSERT INTO preset_libraries (id, name, read_code_hash, owner_code_hash, revision, created_at, updated_at)
-         VALUES (@id, @name, @read, @owner, 1, SYSUTCDATETIME(), SYSUTCDATETIME())`,
-        { id, name, read: hashCode(readCode), owner: hashCode(ownerCode) },
-      );
-      res.status(201).json({ library: toLibrary(await getLibrary(db, id)), readCode, ownerCode });
+      const manager = (await getOrm(db)).manager;
+      await libraryRepository(manager).create(id, name, hashCode(readCode), hashCode(ownerCode));
+      res.status(201).json({ library: toLibrary(await getLibrary(manager, id)), readCode, ownerCode });
     }),
   );
 
@@ -182,11 +137,7 @@ export function createApp(db: Db, options: AppOptions = {}) {
     asyncHandler(async (req, res) => {
       const found = await findByCode(req.params.code as string);
       if (!found) throw new HttpError(404, 'Library not found.');
-      const { rows } = await query<PresetRow>(
-        db,
-        `${PRESET_SELECT} WHERE library_id = @id ORDER BY species, build_name`,
-        { id: found.row.id },
-      );
+      const rows = await presetRepository((await getOrm(db)).manager).list(found.row.id);
       res.json({
         role: found.isOwner ? 'owner' : 'reader',
         library: toLibrary(found.row),
@@ -213,23 +164,17 @@ export function createApp(db: Db, options: AppOptions = {}) {
       }
       const inputs = body.presets as unknown[];
 
-      const result = await withTransaction(db, async (tx) => {
+      const result = await (await getOrm(db)).transaction(async (tx) => {
+        const libraries = libraryRepository(tx);
+        const presets = presetRepository(tx);
         if (key) {
-          await query(tx, 'SELECT 1 FROM preset_libraries WITH (UPDLOCK, ROWLOCK) WHERE id = @id', { id: library.id });
-          const stored = await query<{ response_json: string }>(
-            tx,
-            'SELECT response_json FROM idempotency_keys WHERE library_id = @id AND [key] = @key',
-            { id: library.id, key },
-          );
-          if (stored.rows[0]) return JSON.parse(stored.rows[0].response_json);
+          await libraries.lock(library.id);
+          const stored = await libraries.findIdempotencyKey(library.id, key);
+          if (stored) return JSON.parse(stored.response_json);
         }
         await lockAndCheck(tx, library.id, revision);
 
-        let total = (
-          await query<{ n: number }>(tx, 'SELECT COUNT(*) AS n FROM user_presets WHERE library_id = @id', {
-            id: library.id,
-          })
-        ).rows[0].n;
+        let total = await presets.count(library.id);
         const createdIds: string[] = [];
         const duplicates: Problem[] = [];
         const errors: Problem[] = [];
@@ -245,35 +190,11 @@ export function createApp(db: Db, options: AppOptions = {}) {
             continue;
           }
           const id = randomUUID();
-          const inserted = await query(
-            tx,
-            `INSERT INTO user_presets
-               (id, library_id, generation, species, build_name, payload_json, source_format,
-                trainer_name, source_preset_id, source_library_id, created_at, updated_at)
-             SELECT @id, @libraryId, @generation, @species, @buildName, @payload, @sourceFormat,
-                    @trainerName, @sourcePresetId, @sourceLibraryId,
-                    SYSUTCDATETIME(), SYSUTCDATETIME()
-             WHERE NOT EXISTS (
-               SELECT 1 FROM user_presets
-               WHERE library_id = @libraryId AND generation = @generation
-                 AND species = @species AND build_name = @buildName)`,
-            {
-              id,
-              libraryId: library.id,
-              generation: preset.generation,
-              species: preset.species,
-              buildName: preset.buildName,
-              payload: JSON.stringify(preset),
-              sourceFormat: preset.sourceFormat,
-              trainerName: preset.trainerName ?? null,
-              sourcePresetId: preset.sourcePresetId ?? null,
-              sourceLibraryId: preset.sourceLibraryId ?? null,
-            },
-          );
-          if (inserted.rowsAffected === 0) {
+          if (await presets.findIdentity(library.id, preset)) {
             duplicates.push({ index, message: `${preset.species} / ${preset.buildName} already exists.` });
             continue;
           }
+          await presets.create(library.id, id, preset);
           total += 1;
           createdIds.push(id);
         }
@@ -281,17 +202,11 @@ export function createApp(db: Db, options: AppOptions = {}) {
         if (createdIds.length > 0) await bump(tx, library.id);
         const created: ReturnType<typeof toPreset>[] = [];
         for (const id of createdIds) {
-          const entry = await query<PresetRow>(tx, `${PRESET_SELECT} WHERE id = @id`, { id });
-          created.push(toPreset(entry.rows[0]));
+          created.push(toPreset((await presets.find(library.id, id))!));
         }
         const response = { library: toLibrary(await getLibrary(tx, library.id)), created, duplicates, errors };
         if (key) {
-          await query(
-            tx,
-            `INSERT INTO idempotency_keys (library_id, [key], response_json, created_at)
-             VALUES (@id, @key, @json, SYSUTCDATETIME())`,
-            { id: library.id, key, json: JSON.stringify(response) },
-          );
+          await libraries.saveIdempotencyKey(library.id, key, JSON.stringify(response));
         }
         return response;
       });
@@ -311,13 +226,10 @@ export function createApp(db: Db, options: AppOptions = {}) {
         throw new HttpError(400, 'changes must be an object.');
       }
 
-      const result = await withTransaction(db, async (tx) => {
+      const result = await (await getOrm(db)).transaction(async (tx) => {
         await lockAndCheck(tx, library.id, revision);
-        const existing = await query<PresetRow>(tx, `${PRESET_SELECT} WHERE id = @id AND library_id = @libraryId`, {
-          id: presetId,
-          libraryId: library.id,
-        });
-        const row = existing.rows[0];
+        const presets = presetRepository(tx);
+        const row = await presets.find(library.id, presetId);
         if (!row) throw new HttpError(404, 'Preset not found.');
         const merged: Record<string, unknown> = {
           ...JSON.parse(row.payload_json),
@@ -327,35 +239,16 @@ export function createApp(db: Db, options: AppOptions = {}) {
         const { preset, messages } = validatePreset(merged);
         if (!preset) throw new HttpError(422, messages.join(' '));
         try {
-          await query(
-            tx,
-            `UPDATE user_presets
-               SET generation = @generation, species = @species, build_name = @buildName,
-                   payload_json = @payload, source_format = @sourceFormat,
-                   trainer_name = @trainerName, source_preset_id = @sourcePresetId,
-                   source_library_id = @sourceLibraryId, updated_at = SYSUTCDATETIME()
-             WHERE id = @id`,
-            {
-              id: presetId,
-              generation: preset.generation,
-              species: preset.species,
-              buildName: preset.buildName,
-              payload: JSON.stringify(preset),
-              sourceFormat: preset.sourceFormat,
-              trainerName: preset.trainerName ?? null,
-              sourcePresetId: preset.sourcePresetId ?? null,
-              sourceLibraryId: preset.sourceLibraryId ?? null,
-            },
-          );
+          await presets.update(presetId, preset);
         } catch (error) {
           if (!isUniqueViolation(error)) throw error;
           throw new HttpError(422, `${preset.species} / ${preset.buildName} already exists.`);
         }
         await bump(tx, library.id);
-        const updated = await query<PresetRow>(tx, `${PRESET_SELECT} WHERE id = @id`, { id: presetId });
+        const updated = await presets.find(library.id, presetId);
         return {
           library: toLibrary(await getLibrary(tx, library.id)),
-          preset: toPreset(updated.rows[0]),
+          preset: toPreset(updated!),
         };
       });
 
@@ -391,28 +284,21 @@ export function createApp(db: Db, options: AppOptions = {}) {
         return { id, index };
       });
 
-      const result = await withTransaction(db, async (tx) => {
+      const result = await (await getOrm(db)).transaction(async (tx) => {
         await lockAndCheck(tx, library.id, revision);
+        const presetStore = presetRepository(tx);
         const updatedIds: string[] = [];
         for (const { id, index } of entries) {
-          const existing = await query<PresetRow>(tx, `${PRESET_SELECT} WHERE id = @id AND library_id = @libraryId`, {
-            id,
-            libraryId: library.id,
-          });
-          const row = existing.rows[0];
+          const row = await presetStore.find(library.id, id);
           if (!row) throw new HttpError(404, 'Preset not found.');
           const payload = { ...JSON.parse(row.payload_json), index };
-          await query(tx, 'UPDATE user_presets SET payload_json = @payload, updated_at = SYSUTCDATETIME() WHERE id = @id', {
-            id,
-            payload: JSON.stringify(payload),
-          });
+          await presetStore.updatePayload(id, JSON.stringify(payload));
           updatedIds.push(id);
         }
         await bump(tx, library.id);
         const presets: ReturnType<typeof toPreset>[] = [];
         for (const id of updatedIds) {
-          const updated = await query<PresetRow>(tx, `${PRESET_SELECT} WHERE id = @id`, { id });
-          presets.push(toPreset(updated.rows[0]));
+          presets.push(toPreset((await presetStore.find(library.id, id))!));
         }
         return { library: toLibrary(await getLibrary(tx, library.id)), presets };
       });
@@ -427,13 +313,10 @@ export function createApp(db: Db, options: AppOptions = {}) {
       const library = await ownerLibrary(req.params.ownerCode as string);
       const presetId = presetIdParam(req.params.presetId as string);
       const revision = readRevision(req.query.revision);
-      const result = await withTransaction(db, async (tx) => {
+      const result = await (await getOrm(db)).transaction(async (tx) => {
         await lockAndCheck(tx, library.id, revision);
-        const removed = await query(tx, 'DELETE FROM user_presets WHERE id = @id AND library_id = @libraryId', {
-          id: presetId,
-          libraryId: library.id,
-        });
-        if (removed.rowsAffected === 0) throw new HttpError(404, 'Preset not found.');
+        const removed = await presetRepository(tx).remove(library.id, presetId);
+        if (!removed.affected) throw new HttpError(404, 'Preset not found.');
         await bump(tx, library.id);
         return { library: toLibrary(await getLibrary(tx, library.id)) };
       });
@@ -450,12 +333,9 @@ export function createApp(db: Db, options: AppOptions = {}) {
       const { entries, messages } = validateBaseStatEntries(req.body?.baseStats);
       if (messages.length > 0) throw new HttpError(422, messages.join(' '));
 
-      const result = await withTransaction(db, async (tx) => {
+      const result = await (await getOrm(db)).transaction(async (tx) => {
         await lockAndCheck(tx, library.id, revision);
-        await query(tx, 'UPDATE preset_libraries SET base_stats_json = @json WHERE id = @id', {
-          id: library.id,
-          json: JSON.stringify(entries),
-        });
+        await libraryRepository(tx).setBaseStats(library.id, JSON.stringify(entries));
         await bump(tx, library.id);
         return { library: toLibrary(await getLibrary(tx, library.id)), baseStats: entries };
       });
@@ -471,12 +351,9 @@ export function createApp(db: Db, options: AppOptions = {}) {
       const revision = readRevision(req.body?.revision);
       const { entries, messages } = validateMovePowerEntries(req.body?.movePowers);
       if (messages.length > 0) throw new HttpError(422, messages.join(' '));
-      const result = await withTransaction(db, async (tx) => {
+      const result = await (await getOrm(db)).transaction(async (tx) => {
         await lockAndCheck(tx, library.id, revision);
-        await query(tx, 'UPDATE preset_libraries SET move_powers_json = @json WHERE id = @id', {
-          id: library.id,
-          json: JSON.stringify(entries),
-        });
+        await libraryRepository(tx).setMovePowers(library.id, JSON.stringify(entries));
         await bump(tx, library.id);
         return { library: toLibrary(await getLibrary(tx, library.id)), movePowers: entries };
       });
@@ -491,13 +368,8 @@ export function createApp(db: Db, options: AppOptions = {}) {
       const library = await ownerLibrary(req.params.ownerCode as string);
       const readCode = generateCode('reader');
       const ownerCode = generateCode('owner');
-      await query(
-        db,
-        `UPDATE preset_libraries
-           SET read_code_hash = @read, owner_code_hash = @owner, updated_at = SYSUTCDATETIME()
-         WHERE id = @id`,
-        { read: hashCode(readCode), owner: hashCode(ownerCode), id: library.id },
-      );
+      await libraryRepository((await getOrm(db)).manager)
+        .rotateCodes(library.id, hashCode(readCode), hashCode(ownerCode));
       res.json({ readCode, ownerCode });
     }),
   );

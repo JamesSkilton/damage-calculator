@@ -1,5 +1,5 @@
 import { createApp } from './app';
-import { openDatabase } from './db';
+import { closeDatabase, openDatabase } from './db';
 
 const port = Number(process.env.PORT ?? 3001);
 const allowedOrigins = (process.env.ALLOWED_ORIGINS ?? 'http://localhost:5173')
@@ -13,6 +13,25 @@ const app = createApp(db, {
   trustProxy: process.env.TRUST_PROXY === 'true',
 });
 
-app.listen(port, () => {
+const server = app.listen(port, () => {
   console.log(`Preset service listening on http://localhost:${port}`);
 });
+
+let shuttingDown = false;
+const shutdown = () => {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  server.close((error) => {
+    void closeDatabase(db)
+      .then(() => {
+        if (error) throw error;
+      })
+      .catch((closeError: unknown) => {
+        console.error('Failed to shut down the preset service:', closeError);
+        process.exitCode = 1;
+      });
+  });
+};
+
+process.once('SIGINT', shutdown);
+process.once('SIGTERM', shutdown);

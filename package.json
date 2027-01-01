@@ -3,6 +3,9 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
+  "engines": {
+    "node": "^20.19.0 || ^22.13.0 || >=24.11.0"
+  },
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
@@ -13,6 +16,8 @@
     "preview": "vite preview",
     "server": "tsx --tsconfig tsconfig.server.json server/index.ts",
     "server:dev": "tsx watch --tsconfig tsconfig.server.json server/index.ts",
+    "db:migrate": "tsx --tsconfig tsconfig.server.json server/runMigrations.ts",
+    "db:migration:generate": "tsx --tsconfig tsconfig.server.json server/generateMigration.ts",
     "test": "vitest run",
     "typecheck": "tsc -b"
   },
@@ -24,7 +29,8 @@
     "react": "^19.2.7",
     "react-bootstrap": "^2.10.10",
     "react-dom": "^19.2.7",
-    "react-router-dom": "^6.30.1"
+    "react-router-dom": "^6.30.1",
+    "typeorm": "^1.1.4"
   },
   "devDependencies": {
     "@eslint/js": "^9.31.0",
