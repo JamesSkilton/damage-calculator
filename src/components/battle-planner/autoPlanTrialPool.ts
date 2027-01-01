@@ -1,14 +1,14 @@
 import {
   fullPlanItemChoices,
   fullPlanSearchCosts,
-} from 'adapters/autoPlan/autoPlanResultMetadata';
-import type { FullAutoPlanInput } from 'adapters/autoPlan';
+} from 'engine/autoPlan/autoPlanResultMetadata';
+import type { FullAutoPlanInput } from 'engine/autoPlan';
 import type {
   FullBattleLoadoutTrial,
   OrderedFullBattleTrialRunner,
-} from 'adapters/autoPlan/autoPlanLoadout';
-import type { AutoPlanResult } from 'adapters/autoPlan';
-import type { ItemLoadoutChoices } from 'adapters/autoPlan/autoPlanCandidates';
+} from 'engine/autoPlan/autoPlanLoadout';
+import type { AutoPlanResult } from 'engine/autoPlan';
+import type { ItemLoadoutChoices } from 'engine/autoPlan/autoPlanCandidates';
 import {
   serializeItemLoadoutChoices,
   type AutoPlanTrialWorkerMessage,

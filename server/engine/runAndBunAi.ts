@@ -14,8 +14,8 @@ import {
   rankSwitchIns,
 } from 'ai/runAndBunAi';
 import { predictRunAndBunGraph, type GraphPrediction } from 'ai/runAndBunGraph';
-import { buildBattleCalcBreakdowns } from 'adapters/battleCalc';
-import { cachedBattleCalcBreakdowns } from 'adapters/battleCalcCache';
+import { buildBattleCalcBreakdowns } from 'engine/battleCalc';
+import { cachedBattleCalcBreakdowns } from 'engine/battleCalcCache';
 
 export interface RunAndBunPredictionInput {
   generation: BattleGeneration;
@@ -34,7 +34,7 @@ export interface RunAndBunPredictionInput {
   useCombatantTypes?: boolean;
 }
 
-import { movePriorities } from 'adapters/movePriority';
+import { movePriorities } from 'engine/movePriority';
 const categoryCache = new Map<
   BattleGeneration,
   ReadonlyMap<string, AiMoveCategory>

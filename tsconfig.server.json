@@ -8,7 +8,9 @@
     "moduleResolution": "Bundler",
     "types": ["node"],
     "paths": {
-      "*": ["./src/*"]
+      "*": ["./src/*"],
+      "engine/*": ["./server/engine/*"],
+      "test-fixtures/*": ["./src/test-fixtures/*"]
     },
     "resolveJsonModule": true,
     "isolatedModules": true,

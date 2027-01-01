@@ -3,16 +3,16 @@ import type {
   AutoPlanInput,
   AutoPlanResult,
   AutoPlanSafety,
-} from './autoPlan/autoPlan.types';
-import { safetyTierLabel, unknownOpponentInfo } from './autoPlan/autoPlanMoves';
+} from './autoPlan.types';
+import { safetyTierLabel, unknownOpponentInfo } from './autoPlanMoves';
 import {
   accuracyNotes,
   faintProbabilityNote,
   getRiskSourcesFromResults,
   getRiskSourcesFromTrace,
   opponentMoveSelectionNote,
-} from './autoPlan/autoPlanNotes';
-import { planSegment } from './autoPlan/autoPlanTactical';
+} from './autoPlanNotes';
+import { planSegment } from './autoPlanTactical';
 
 export type {
   AutoPlanConditionalPlan,
@@ -27,12 +27,12 @@ export type {
   AutoPlanSafety,
   AvailableItem,
   FullAutoPlanInput,
-} from './autoPlan/autoPlan.types';
+} from './autoPlan.types';
 
 export {
   buildFullAutoPlan,
   buildFullAutoPlanParallel,
-} from './autoPlan/autoPlanWholeBattle';
+} from './autoPlanWholeBattle';
 
 export function buildAutoPlan(input: AutoPlanInput): AutoPlanResult {
   const responseNote = opponentMoveSelectionNote(input);

@@ -5,8 +5,8 @@ import { promisify } from 'node:util';
 import sql from 'mssql/msnodesqlv8';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from './app';
-import { closeDatabase, createPool, DEFAULT_CONNECTION_STRING, getOrm, migrate, query, type Db } from './db';
-import { LibraryEntity, RunEntity } from './entities';
+import { closeDatabase, createPool, DEFAULT_CONNECTION_STRING, getOrm, migrate, query, type Db } from './database/db';
+import { LibraryEntity, RunEntity } from './database/entities';
 
 const baseConnection = process.env.PRESET_TEST_CONNECTION ?? DEFAULT_CONNECTION_STRING;
 const connectionFor = (database: string) => baseConnection.replace(/Database=[^;]*;?/i, '') + `Database=${database};`;
@@ -92,12 +92,12 @@ describe.skipIf(!master)('preset library API', () => {
   it('baselines an existing legacy database without changing its data', async () => {
     const library = await createLibrary();
     await query(db, 'DELETE FROM typeorm_migrations');
-    await expect(execFileAsync(process.execPath, ['--import', 'tsx', 'server/generateMigration.ts', 'Probe', '--check'], {
+    await expect(execFileAsync(process.execPath, ['--import', 'tsx', 'server/scripts/generateMigration.ts', 'Probe', '--check'], {
       env: { ...process.env, PRESET_DB_CONNECTION: connectionFor(testDatabase) },
     })).rejects.toThrow(/TypeORM migrations are pending/);
     await migrate(db);
     await migrate(db);
-    const cli = await execFileAsync(process.execPath, ['--import', 'tsx', 'server/runMigrations.ts'], {
+    const cli = await execFileAsync(process.execPath, ['--import', 'tsx', 'server/scripts/runMigrations.ts'], {
       env: { ...process.env, PRESET_DB_CONNECTION: connectionFor(testDatabase) },
     });
     expect(cli.stdout).toContain('Database migrations are up to date.');
@@ -112,7 +112,7 @@ describe.skipIf(!master)('preset library API', () => {
     await query(db, 'DELETE FROM schema_migrations WHERE version = 5');
     await query(db, 'ALTER TABLE preset_libraries DROP COLUMN move_powers_json');
     try {
-      await expect(execFileAsync(process.execPath, ['--import', 'tsx', 'server/generateMigration.ts', 'Probe', '--check'], {
+      await expect(execFileAsync(process.execPath, ['--import', 'tsx', 'server/scripts/generateMigration.ts', 'Probe', '--check'], {
         env: { ...process.env, PRESET_DB_CONNECTION: connectionFor(testDatabase) },
       })).rejects.toThrow(/Legacy migrations are pending/);
       await migrate(db);
@@ -128,14 +128,14 @@ describe.skipIf(!master)('preset library API', () => {
 
   it('generates a migration from entity changes against the baselined database', async () => {
     const env = { ...process.env, PRESET_DB_CONNECTION: connectionFor(testDatabase) };
-    const check = await execFileAsync(process.execPath, ['--import', 'tsx', 'server/generateMigration.ts', 'Probe', '--check'], { env });
+    const check = await execFileAsync(process.execPath, ['--import', 'tsx', 'server/scripts/generateMigration.ts', 'Probe', '--check'], { env });
     expect(check.stdout).toContain('No changes in database schema were found');
     await query(db, 'ALTER TABLE user_presets DROP COLUMN source_library_id');
     const source = await getOrm(db);
     const runner = source.createQueryRunner();
     let migrationName: string | undefined;
     try {
-      const generated = await execFileAsync(process.execPath, ['--import', 'tsx', 'server/generateMigration.ts', 'RestoreColumn', '--dryrun'], { env });
+      const generated = await execFileAsync(process.execPath, ['--import', 'tsx', 'server/scripts/generateMigration.ts', 'RestoreColumn', '--dryrun'], { env });
       expect(generated.stdout).toMatch(/ALTER TABLE .*user_presets.* ADD .*source_library_id/i);
       expect(generated.stdout).toContain('export class RestoreColumn');
       const code = generated.stdout.slice(generated.stdout.indexOf('export class '));

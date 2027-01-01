@@ -18,7 +18,7 @@ import {
   type BoxMatchup,
   type MatchupSettings,
   type SpeedRelation,
-} from 'adapters/boxMatchup';
+} from 'engine/boxMatchup';
 
 const PARTY_LIMIT = 6;
 

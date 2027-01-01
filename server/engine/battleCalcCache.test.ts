@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { buildBattleCalcBreakdowns } from './battleCalc';
-import { cachedBattleCalcBreakdowns } from './battleCalcCache';
-import { createBattleFieldDraft } from '../components/combatant/shared/battleFieldDraft';
-import { createTeamDraft } from '../components/combatant/shared/combatantDraft';
+import { buildBattleCalcBreakdowns } from 'engine/battleCalc';
+import { cachedBattleCalcBreakdowns } from 'engine/battleCalcCache';
+import { createBattleFieldDraft } from 'components/combatant/shared/battleFieldDraft';
+import { createTeamDraft } from 'components/combatant/shared/combatantDraft';
 
 describe('cachedBattleCalcBreakdowns', () => {
   const team = createTeamDraft(9);

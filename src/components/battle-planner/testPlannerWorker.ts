@@ -1,4 +1,4 @@
-import { buildFullAutoPlan, type FullAutoPlanInput } from 'adapters/autoPlan';
+import { buildFullAutoPlan, type FullAutoPlanInput } from 'engine/autoPlan';
 import type { AutoPlanWorkerMessage } from './autoPlanWorkerMessages';
 
 export class TestPlannerWorker {

@@ -3,7 +3,7 @@
 import {
   buildFullAutoPlan,
   type FullAutoPlanInput,
-} from 'adapters/autoPlanGreedy';
+} from 'engine/autoPlanGreedy';
 import type { AutoPlanGreedyWorkerMessage } from './autoPlanGreedyWorkerMessages';
 
 const scope = self as unknown as DedicatedWorkerGlobalScope;

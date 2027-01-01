@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   buildBattleCalcBreakdowns,
   calculateBattleCalcResult,
-} from 'adapters/battleCalc';
+} from 'engine/battleCalc';
 import { legacyParityFixtures } from 'adapters/tests/legacyParity.fixtures';
 import { createMoveDraft } from 'components/combatant/moves/moveDraft';
 

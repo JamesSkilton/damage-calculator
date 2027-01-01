@@ -2,9 +2,10 @@
 
 import { useState, type ComponentProps } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   act,
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -12,12 +13,13 @@ import {
   within,
 } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
-import { buildBattlePlanResults } from 'adapters/battlePlan';
-import { buildFullAutoPlan, type FullAutoPlanInput } from 'adapters/autoPlan';
-import type { AutoPlanResult as GreedyAutoPlanResult } from 'adapters/autoPlanGreedy';
+import { buildBattlePlanResults } from 'engine/battlePlan';
+import { buildFullAutoPlan, type FullAutoPlanInput } from 'engine/autoPlan';
+import type { AutoPlanResult as GreedyAutoPlanResult } from 'engine/autoPlanGreedy';
 import type { AutoPlanWorkerMessage } from './autoPlanWorkerMessages';
 import type { AutoPlanGreedyWorkerMessage } from './autoPlanGreedyWorkerMessages';
 import type { BattlePlanAction } from 'domain/battlePlan';
+import { runtimeConfig } from '../../config/runtimeConfig';
 import { createBattleFieldDraft } from '../combatant/shared/battleFieldDraft';
 import { createTeamDraft } from '../combatant/shared/combatantDraft';
 import { createMoveDraft } from '../combatant/moves/moveDraft';
@@ -50,7 +52,13 @@ class TestPlannerWorker {
   }
 }
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+beforeEach(() => {
+  runtimeConfig.presetApiUrl = undefined;
+});
 
 describe('battle planner turn summary', () => {
   const team = createTeamDraft(9);

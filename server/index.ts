@@ -1,5 +1,5 @@
 import { createApp } from './app';
-import { closeDatabase, openDatabase } from './db';
+import { closeDatabase, openDatabase } from './database/db';
 
 const port = Number(process.env.PORT ?? 3001);
 const allowedOrigins = (process.env.ALLOWED_ORIGINS ?? 'http://localhost:5173')

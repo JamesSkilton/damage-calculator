@@ -1,13 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import type { EntityManager } from 'typeorm';
-import { getOrm, isUniqueViolation, type Db } from './db';
-import type { PresetLibrary, UserPreset } from './entities';
-import { libraryRepository } from './libraryRepository';
-import { presetRepository } from './presetRepository';
-import { generateCode, hashCode } from './codes';
-import { corsMiddleware, rateLimit } from './middleware';
-import { createNuzlockeRouter } from './nuzlocke';
+import { getOrm, isUniqueViolation, type Db } from './database/db';
+import type { PresetLibrary, UserPreset } from './database/entities';
+import { libraryRepository } from './database/repositories/libraryRepository';
+import { presetRepository } from './database/repositories/presetRepository';
+import { generateCode, hashCode } from './shared/codes';
+import { corsMiddleware, rateLimit } from './shared/middleware';
+import { createNuzlockeRouter } from './features/nuzlocke/nuzlocke';
+import { createAutoPlanRouter } from './features/auto-plan/router';
 import {
   MAX_BATCH_PRESETS,
   MAX_LIBRARY_PRESETS,
@@ -17,7 +18,7 @@ import {
   validateBaseStatEntries,
   validateMovePowerEntries,
   type StoredPreset,
-} from './validation';
+} from './shared/validation';
 
 export interface AppOptions {
   allowedOrigins?: string[];
@@ -376,6 +377,7 @@ export function createApp(db: Db, options: AppOptions = {}) {
 
   app.use('/api/preset-libraries', router);
   app.use('/api/nuzlockes', createNuzlockeRouter(db));
+  app.use('/api/auto-plans', createAutoPlanRouter());
 
   app.use((error: unknown, _req: Request, res: Response, next: NextFunction) => {
     void next;

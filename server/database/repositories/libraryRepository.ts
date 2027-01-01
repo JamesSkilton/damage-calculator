@@ -4,7 +4,7 @@ import {
   LibraryEntity,
   PresetEntity,
   type PresetLibrary,
-} from './entities';
+} from '../entities';
 
 export function libraryRepository(manager: EntityManager) {
   const libraries = manager.getRepository(LibraryEntity);

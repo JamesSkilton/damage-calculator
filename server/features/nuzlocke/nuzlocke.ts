@@ -4,12 +4,12 @@ import express, {
   type Request,
   type Response,
 } from 'express';
-import { hashCode } from './codes';
-import { getOrm, isUniqueViolation, type Db } from './db';
-import type { GameRow, RunRow } from './entities';
-import { gameRepository } from './gameRepository';
-import { libraryRepository } from './libraryRepository';
-import { runRepository } from './runRepository';
+import { hashCode } from '../../shared/codes';
+import { getOrm, isUniqueViolation, type Db } from '../../database/db';
+import type { GameRow, RunRow } from '../../database/entities';
+import { gameRepository } from '../../database/repositories/gameRepository';
+import { libraryRepository } from '../../database/repositories/libraryRepository';
+import { runRepository } from '../../database/repositories/runRepository';
 import {
   MAX_GAMES,
   MAX_RUNS,
@@ -31,7 +31,7 @@ import {
   type RunBoxSet,
   type RunEncounter,
   type RunInventoryItem,
-} from '../src/nuzlocke/types';
+} from '../../../src/nuzlocke/types';
 
 class HttpError extends Error {
   constructor(

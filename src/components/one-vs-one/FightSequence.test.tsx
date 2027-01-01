@@ -18,7 +18,7 @@ import {
   saveImportedPokemonSets,
   savePartyPokemonSetIds,
 } from '../../import/pokemonSetStorage';
-import * as autoPlan from '../../adapters/autoPlan';
+import * as autoPlan from 'engine/autoPlan';
 import { buildSpeciesCatalog } from '../combatant/species/speciesCatalog';
 import { TestPlannerWorker } from '../battle-planner/testPlannerWorker';
 

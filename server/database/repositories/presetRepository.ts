@@ -1,6 +1,6 @@
 import type { EntityManager } from 'typeorm';
-import { PresetEntity } from './entities';
-import type { StoredPreset } from './validation';
+import { PresetEntity } from '../entities';
+import type { StoredPreset } from '../../shared/validation';
 
 const fields = (preset: StoredPreset) => ({
   generation: preset.generation,

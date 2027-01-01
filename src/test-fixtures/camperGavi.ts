@@ -1,8 +1,8 @@
 import type { BattleCombatant } from 'domain/index';
 import type { BattlePlanRosterEntry } from 'domain/battlePlan';
-import type { FullAutoPlanInput } from '../autoPlan';
-import { createTeamDraft } from '../../components/combatant/shared/combatantDraft';
-import { createBattleFieldDraft } from '../../components/combatant/shared/battleFieldDraft';
+import type { FullAutoPlanInput } from 'engine/autoPlan';
+import { createTeamDraft } from 'components/combatant/shared/combatantDraft';
+import { createBattleFieldDraft } from 'components/combatant/shared/battleFieldDraft';
 
 const base = {
   ...createTeamDraft(9).attacker,

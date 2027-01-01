@@ -13,19 +13,19 @@ import type {
   BattlePlanPartyState,
   BattlePlanStepResult,
 } from 'domain/index';
-import { healBattlePlanParty, simulateBattlePlan } from 'adapters/battlePlan';
+import { healBattlePlanParty, simulateBattlePlan } from 'engine/battlePlan';
 import {
   buildBattleCalcBreakdowns,
   type BattleCalcBreakdown,
-} from 'adapters/battleCalc';
+} from 'engine/battleCalc';
 import { calculateBattleSpeed } from 'calc-runtime';
 import {
   chooseAiSwitchIn,
   predictAiGraph,
   type RunAndBunPredictionInput,
-} from 'adapters/runAndBunAi';
+} from 'engine/runAndBunAi';
 import AiDecisionGraph from './AiDecisionGraph';
-import { getMovePriority } from 'adapters/movePriority';
+import { getMovePriority } from 'engine/movePriority';
 import type { RankedSwitchIn } from 'ai/runAndBunAi';
 import { useActiveAiProfile } from '../../nuzlocke/useActiveAiProfile';
 import { useActiveInventory } from '../../nuzlocke/useActiveInventory';
@@ -36,18 +36,20 @@ import {
   type AutoPlanDecisionTraceEntry,
   type AutoPlanSafety,
   type FullAutoPlanInput,
-} from 'adapters/autoPlan';
-import { DEFAULT_FULL_PLAN_SEARCH_NODES } from 'adapters/autoPlan/autoPlanSettings';
+} from 'engine/autoPlan';
+import { DEFAULT_FULL_PLAN_SEARCH_NODES } from 'engine/autoPlan/autoPlanSettings';
 import type {
   AutoPlanResult as GreedyAutoPlanResult,
   FullAutoPlanInput as GreedyFullAutoPlanInput,
-} from 'adapters/autoPlanGreedy';
+} from 'engine/autoPlanGreedy';
 import type {
   AutoPlanProvisionalPlan,
   AutoPlanWorkerMessage,
 } from './autoPlanWorkerMessages';
 import type { AutoPlanGreedyWorkerMessage } from './autoPlanGreedyWorkerMessages';
 import { formatPlanDiagnostic, type AutoPlanAttempt } from './planDiagnostic';
+import { runtimeConfig } from '../../config/runtimeConfig';
+import { buildFullAutoPlanHttp } from 'adapters/autoPlanHttp';
 import {
   importPlanDiagnostic,
   type DiagnosticLine,
@@ -1040,6 +1042,55 @@ function BattlePlannerContent({
       total: 0,
       finished: false,
     });
+    if (runtimeConfig.presetApiUrl) {
+      setAutoPlanProgress({
+        message: 'Running search on the server...',
+        completed: 0,
+        skipped: 0,
+        total: 0,
+        finished: false,
+      });
+      void buildFullAutoPlanHttp(runtimeConfig.presetApiUrl, planningInput)
+        .then((plan) => {
+          setLastAutoPlanAttempt({
+            ...attempt,
+            status: 'completed',
+            result: plan,
+          });
+          setAutoPlanProgress((current) =>
+            current && {
+              ...current,
+              message: 'Search complete',
+              finished: true,
+            },
+          );
+          if (latestPlanKey.current !== planKey) {
+            setAutoPlanSummary({
+              headline: 'Plan not applied.',
+              notes: [
+                'The battle or plan changed while searching. Run auto plan again.',
+              ],
+            });
+          } else {
+            applyAutoPlan(plan, continueFromHere);
+          }
+        })
+        .catch((error: unknown) => {
+          const message =
+            error instanceof Error ? error.message : String(error);
+          setLastAutoPlanAttempt({
+            ...attempt,
+            status: 'failed',
+            error: message,
+          });
+          setAutoPlanProgress(undefined);
+          setAutoPlanSummary({
+            headline: 'Auto planning failed.',
+            notes: [message],
+          });
+        });
+      return;
+    }
     let worker: Worker;
     try {
       worker = new Worker(new URL('./autoPlanWorker.ts', import.meta.url), {

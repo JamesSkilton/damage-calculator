@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
-import { buildFullAutoPlanAtSafety } from 'adapters/autoPlan/autoPlanBattleSearch';
-import type { AutoPlanBeamPruning } from 'adapters/autoPlan/autoPlan.types';
-import { camperGavi } from 'adapters/fixtures/camperGavi';
+import { buildFullAutoPlanAtSafety } from 'engine/autoPlan/autoPlanBattleSearch';
+import type { AutoPlanBeamPruning } from 'engine/autoPlan/autoPlan.types';
+import { camperGavi } from '../../test-fixtures/camperGavi';
 import { formatPlanDiagnostic } from './planDiagnostic';
 
 it('summarizes actual beam pruning with comparable coverage and costs', () => {

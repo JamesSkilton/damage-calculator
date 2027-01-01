@@ -7,7 +7,7 @@ import {
   getOrm,
   LEGACY_MIGRATION_COUNT,
   query,
-} from './db';
+} from '../database/db';
 
 const name = process.argv[2];
 const option = process.argv[3];
@@ -80,9 +80,9 @@ const args = [
   'tsx',
   path.resolve('node_modules', 'typeorm', 'cli.js'),
   'migration:generate',
-  path.join('server', 'migrations', name),
+  path.join('server', 'database', 'migrations', name),
   '-d',
-  path.join('server', 'dataSource.ts'),
+  path.join('server', 'database', 'dataSource.ts'),
   '--outputJs',
   '--esm',
 ];

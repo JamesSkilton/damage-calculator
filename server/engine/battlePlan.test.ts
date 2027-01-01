@@ -4,10 +4,10 @@ import {
   healBattlePlanParty,
   simulateBattlePlan,
   replaceActivePokemonInPlanSegment,
-} from './battlePlan';
-import { buildBattleCalcBreakdowns } from './battleCalc';
-import { createBattleFieldDraft } from '../components/combatant/shared/battleFieldDraft';
-import { createTeamDraft } from '../components/combatant/shared/combatantDraft';
+} from 'engine/battlePlan';
+import { buildBattleCalcBreakdowns } from 'engine/battleCalc';
+import { createBattleFieldDraft } from 'components/combatant/shared/battleFieldDraft';
+import { createTeamDraft } from 'components/combatant/shared/combatantDraft';
 import { calculateBattleSpeed } from 'calc-runtime';
 
 describe('battle plan adapter', () => {

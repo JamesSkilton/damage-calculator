@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { chooseAiSwitchIn, predictAiGraph } from './runAndBunAi';
-import { legacyParityFixtures } from './tests/legacyParity.fixtures';
+import { chooseAiSwitchIn, predictAiGraph } from 'engine/runAndBunAi';
+import { legacyParityFixtures } from 'adapters/tests/legacyParity.fixtures';
 
 describe('predictAiGraph', () => {
   it('predicts moves at full HP even when the player has no moves', () => {

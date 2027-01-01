@@ -1,8 +1,8 @@
-import type { AutoPlanResult, FullAutoPlanInput } from 'adapters/autoPlan';
+import type { AutoPlanResult, FullAutoPlanInput } from 'engine/autoPlan';
 import type {
   BattleCost,
   ItemLoadoutChoices,
-} from 'adapters/autoPlan/autoPlanCandidates';
+} from 'engine/autoPlan/autoPlanCandidates';
 
 export type AutoPlanTrialWorkerRequest =
   | { type: 'init'; runId: string }
