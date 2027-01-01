@@ -1,5 +1,5 @@
 import type { EntityManager } from 'typeorm';
-import { RunEntity } from './entities';
+import { RunEntity } from '../entities';
 
 export function runRepository(manager: EntityManager) {
   const runs = manager.getRepository(RunEntity);

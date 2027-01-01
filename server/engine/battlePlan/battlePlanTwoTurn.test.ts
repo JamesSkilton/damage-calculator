@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { BattlePlanAction, BattlePlanMove } from 'domain/battlePlan';
 import { buildBattlePlanResults } from '../battlePlan';
-import { createTeamDraft } from '../../components/combatant/shared/combatantDraft';
-import { createBattleFieldDraft } from '../../components/combatant/shared/battleFieldDraft';
+import { createTeamDraft } from 'components/combatant/shared/combatantDraft';
+import { createBattleFieldDraft } from 'components/combatant/shared/battleFieldDraft';
 
 const move = (name: string): BattlePlanMove => ({
   name,

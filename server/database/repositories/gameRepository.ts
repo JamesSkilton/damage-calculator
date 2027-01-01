@@ -1,5 +1,5 @@
 import type { DataSource } from 'typeorm';
-import { GameEntity, RunEntity } from './entities';
+import { GameEntity, RunEntity } from '../entities';
 
 export function gameRepository(source: DataSource) {
   const games = source.getRepository(GameEntity);

@@ -1,4 +1,4 @@
-import type { AutoPlanResult } from 'adapters/autoPlanGreedy';
+import type { AutoPlanResult } from 'engine/autoPlanGreedy';
 
 export type AutoPlanGreedyWorkerMessage =
   | { type: 'result'; plan: AutoPlanResult }

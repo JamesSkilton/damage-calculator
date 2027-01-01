@@ -1,4 +1,4 @@
-import type { AutoPlanResult, FullAutoPlanInput } from 'adapters/autoPlan';
+import type { AutoPlanResult, FullAutoPlanInput } from 'engine/autoPlan';
 import type { BattleCombatant } from 'domain/index';
 import type { BattlePlanAction, BattlePlanStepResult } from 'domain/battlePlan';
 

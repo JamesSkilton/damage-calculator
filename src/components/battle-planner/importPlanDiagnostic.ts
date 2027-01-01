@@ -1,5 +1,5 @@
-import { simulateBattlePlan } from 'adapters/battlePlan';
-import type { FullAutoPlanInput } from 'adapters/autoPlan';
+import { simulateBattlePlan } from 'engine/battlePlan';
+import type { FullAutoPlanInput } from 'engine/autoPlan';
 import type {
   BattleCombatant,
   BattlePlanAction,

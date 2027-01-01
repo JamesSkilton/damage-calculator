@@ -1,4 +1,4 @@
-import type { AutoPlanProgress, AutoPlanResult } from 'adapters/autoPlan';
+import type { AutoPlanProgress, AutoPlanResult } from 'engine/autoPlan';
 
 export type AutoPlanProvisionalPlan = Pick<
   AutoPlanResult,

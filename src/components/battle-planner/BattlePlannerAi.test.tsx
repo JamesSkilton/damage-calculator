@@ -16,7 +16,7 @@ import { createBattleFieldDraft } from '../combatant/shared/battleFieldDraft';
 import { createTeamDraft } from '../combatant/shared/combatantDraft';
 import { createMoveDraft } from '../combatant/moves/moveDraft';
 import { createMoveOption } from '../combatant/moves/moveOptions';
-import { buildBattlePlanResults } from '../../adapters/battlePlan';
+import { buildBattlePlanResults } from 'engine/battlePlan';
 import type { BattlePlanAction } from 'domain/index';
 import BattlePlanner from './BattlePlanner';
 

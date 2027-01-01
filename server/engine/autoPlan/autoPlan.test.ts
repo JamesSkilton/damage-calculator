@@ -8,35 +8,35 @@ import {
   type AutoPlanProgress,
   type AutoPlanConditionalPlan,
   type FullAutoPlanInput,
-} from './autoPlan';
-import { camperGavi } from './fixtures/camperGavi';
-import { planSegment } from './autoPlan/autoPlanTactical';
+} from 'engine/autoPlan';
+import { camperGavi } from 'test-fixtures/camperGavi';
+import { planSegment } from 'engine/autoPlan/autoPlanTactical';
 import {
   rankDefenderMoves,
   selectDefenderMoves,
-} from './autoPlan/autoPlanMoves';
-import { legacyParityFixtures } from './tests/legacyParity.fixtures';
-import { buildFullAutoPlanAtSafety } from './autoPlan/autoPlanBattleSearch';
+} from 'engine/autoPlan/autoPlanMoves';
+import { legacyParityFixtures } from 'adapters/tests/legacyParity.fixtures';
+import { buildFullAutoPlanAtSafety } from 'engine/autoPlan/autoPlanBattleSearch';
 import {
   rankLoadoutItemChoices,
   type OrderedFullBattleTrialRunner,
-} from './autoPlan/autoPlanLoadout';
+} from 'engine/autoPlan/autoPlanLoadout';
 import {
   analyzeMatchups,
   counterQualityFor,
-} from './autoPlan/autoPlanMatchups';
-import { createInitialBattleState } from './autoPlan/autoPlanState';
-import { createBattleStateScorer } from './autoPlan/autoPlanBeam';
+} from 'engine/autoPlan/autoPlanMatchups';
+import { createInitialBattleState } from 'engine/autoPlan/autoPlanState';
+import { createBattleStateScorer } from 'engine/autoPlan/autoPlanBeam';
 import {
   faintProbabilityNote,
   getRiskSourcesFromTrace,
-} from './autoPlan/autoPlanNotes';
-import { buildBattleCalcBreakdowns } from './battleCalc';
-import { buildBattlePlanResults } from './battlePlan';
+} from 'engine/autoPlan/autoPlanNotes';
+import { buildBattleCalcBreakdowns } from 'engine/battleCalc';
+import { buildBattlePlanResults } from 'engine/battlePlan';
 import { calculateBattleSpeed } from 'calc-runtime';
-import { getMovePriority } from './movePriority';
-import { createBattleFieldDraft } from '../components/combatant/shared/battleFieldDraft';
-import { createTeamDraft } from '../components/combatant/shared/combatantDraft';
+import { getMovePriority } from 'engine/movePriority';
+import { createBattleFieldDraft } from 'components/combatant/shared/battleFieldDraft';
+import { createTeamDraft } from 'components/combatant/shared/combatantDraft';
 import type {
   BattlePlanAction,
   BattlePlanMove,

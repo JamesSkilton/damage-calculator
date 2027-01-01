@@ -19,7 +19,7 @@ import {
   loadImportedPokemonSets,
   loadPartyPokemonSetIds,
 } from '../../import/pokemonSetStorage';
-import * as autoPlan from 'adapters/autoPlan';
+import * as autoPlan from 'engine/autoPlan';
 import { createMoveDraft } from '../combatant/moves/moveDraft';
 import { TestPlannerWorker } from '../battle-planner/testPlannerWorker';
 

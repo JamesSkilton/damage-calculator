@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import type { BoxMatchup } from 'adapters/boxMatchup';
+import type { BoxMatchup } from 'engine/boxMatchup';
 import { emptyStats, type ImportedPokemonSet } from '../../import/pokemonSet';
 import Party from './Party';
 

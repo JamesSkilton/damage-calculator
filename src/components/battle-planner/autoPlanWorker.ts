@@ -3,8 +3,8 @@
 import {
   buildFullAutoPlanParallel,
   type FullAutoPlanInput,
-} from 'adapters/autoPlan';
-import { setAutoPlanActionIdNamespace } from 'adapters/autoPlan/autoPlanActions';
+} from 'engine/autoPlan';
+import { setAutoPlanActionIdNamespace } from 'engine/autoPlan/autoPlanActions';
 import type { AutoPlanWorkerMessage } from './autoPlanWorkerMessages';
 import { createAutoPlanTrialPool } from './autoPlanTrialPool';
 

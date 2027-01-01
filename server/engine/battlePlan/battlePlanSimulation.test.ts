@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { BattlePlanAction, BattlePlanInput } from 'domain/battlePlan';
-import { camperGavi } from '../fixtures/camperGavi';
+import { camperGavi } from '../../../src/test-fixtures/camperGavi';
 import { buildBattlePlanResults } from '../battlePlan';
 import { createBattlePlanResultSimulator } from './battlePlanSimulation';
 

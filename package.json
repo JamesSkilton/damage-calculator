@@ -16,8 +16,8 @@
     "preview": "vite preview",
     "server": "tsx --tsconfig tsconfig.server.json server/index.ts",
     "server:dev": "tsx watch --tsconfig tsconfig.server.json server/index.ts",
-    "db:migrate": "tsx --tsconfig tsconfig.server.json server/runMigrations.ts",
-    "db:migration:generate": "tsx --tsconfig tsconfig.server.json server/generateMigration.ts",
+    "db:migrate": "tsx --tsconfig tsconfig.server.json server/scripts/runMigrations.ts",
+    "db:migration:generate": "tsx --tsconfig tsconfig.server.json server/scripts/generateMigration.ts",
     "test": "vitest run",
     "typecheck": "tsc -b"
   },

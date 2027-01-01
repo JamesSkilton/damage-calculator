@@ -1,10 +1,10 @@
 import { useState, type CSSProperties } from 'react';
 import type { BattleCombatant, BattleStatId } from 'domain/index';
-import type { BattleCalcBreakdown } from 'adapters/battleCalc';
+import type { BattleCalcBreakdown } from 'engine/battleCalc';
 import type {
   BattleCalcDetails,
   BattleCalcKoBreakdownEntry,
-} from 'adapters/battleCalc';
+} from 'engine/battleCalc';
 import type { MoveDraft } from '../combatant/moves/moveDraft';
 import type { MoveOption } from '../combatant/moves/moveOptions';
 import { resolveMoveOption } from '../combatant/moves/moveOptions';

@@ -8,7 +8,9 @@
     "skipLibCheck": true,
     "moduleResolution": "Bundler",
     "paths": {
-      "*": ["./src/*"]
+      "*": ["./src/*"],
+      "engine/*": ["./server/engine/*"],
+      "test-fixtures/*": ["./src/test-fixtures/*"]
     },
     "allowImportingTsExtensions": false,
     "resolveJsonModule": true,

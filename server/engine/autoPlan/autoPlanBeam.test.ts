@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { camperGavi } from '../fixtures/camperGavi';
+import { camperGavi } from '../../../src/test-fixtures/camperGavi';
 import {
   createBattleStateRetainer,
   createBattleStateScorer,

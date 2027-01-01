@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { buildBattleCalcBreakdowns } from '../adapters/battleCalc';
-import { buildBattlePlanResults } from '../adapters/battlePlan';
-import { predictAiGraph } from '../adapters/runAndBunAi';
+import { buildBattleCalcBreakdowns } from 'engine/battleCalc';
+import { buildBattlePlanResults } from 'engine/battlePlan';
+import { predictAiGraph } from 'engine/runAndBunAi';
 import { buildMoveCatalog } from '../components/combatant/moves/moveCatalog';
 import { createMoveDraft } from '../components/combatant/moves/moveDraft';
 import { createBattleFieldDraft } from '../components/combatant/shared/battleFieldDraft';

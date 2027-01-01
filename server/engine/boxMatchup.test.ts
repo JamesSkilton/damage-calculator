@@ -5,7 +5,7 @@ import {
   describeMatchupBadges,
   evaluateBoxMatchup,
   getSpeedRelation,
-} from './boxMatchup';
+} from 'engine/boxMatchup';
 import { createTeamDraft } from 'components/combatant/shared/combatantDraft';
 import { createBattleFieldDraft } from 'components/combatant/shared/battleFieldDraft';
 import { createMoveDraft } from 'components/combatant/moves/moveDraft';

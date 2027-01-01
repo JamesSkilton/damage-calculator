@@ -62,14 +62,14 @@ import type { BattleCombatant } from 'domain/index';
 import Party from '../party/Party';
 import DefenderPresetRoster from './DefenderPresetRoster';
 import { loadOneVsOneProgress, saveOneVsOneProgress } from './oneVsOneProgress';
-import { buildBattleCalcBreakdowns } from 'adapters/battleCalc';
+import { buildBattleCalcBreakdowns } from 'engine/battleCalc';
 import {
   movePowerMap,
   RUN_AND_BUN_MOVE_POWERS,
 } from '../../presets/movePowers';
 import { loadKnownPresetLibraryCaches } from '../../presets/remote/presetLibraryCache';
-import { replaceActivePokemonInPlanSegment } from 'adapters/battlePlan';
-import { evaluateBoxMatchup, type BoxMatchup } from 'adapters/boxMatchup';
+import { replaceActivePokemonInPlanSegment } from 'engine/battlePlan';
+import { evaluateBoxMatchup, type BoxMatchup } from 'engine/boxMatchup';
 import {
   loadMatchupSettings,
   saveMatchupSettings,

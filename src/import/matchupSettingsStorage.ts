@@ -1,7 +1,7 @@
 import {
   DEFAULT_MATCHUP_SETTINGS,
   type MatchupSettings,
-} from 'adapters/boxMatchup';
+} from 'engine/boxMatchup';
 
 export const MATCHUP_SETTINGS_KEY = 'pokemans.box-matchup-settings.v1';
 

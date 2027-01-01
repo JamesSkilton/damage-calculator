@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { AutoPlanResult, FullAutoPlanInput } from 'adapters/autoPlan';
-import type { FullBattleLoadoutTrial } from 'adapters/autoPlan/autoPlanLoadout';
+import type { AutoPlanResult, FullAutoPlanInput } from 'engine/autoPlan';
+import type { FullBattleLoadoutTrial } from 'engine/autoPlan/autoPlanLoadout';
 import { createAutoPlanTrialPool } from './autoPlanTrialPool';
 import type {
   AutoPlanTrialWorkerMessage,

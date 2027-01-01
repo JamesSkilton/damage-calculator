@@ -1,11 +1,11 @@
 /// <reference lib="webworker" />
 
-import { buildFullAutoPlanAtSafety } from 'adapters/autoPlan/autoPlanBattleSearch';
+import { buildFullAutoPlanAtSafety } from 'engine/autoPlan/autoPlanBattleSearch';
 import {
   fullPlanItemChoices,
   fullPlanSearchCosts,
-} from 'adapters/autoPlan/autoPlanResultMetadata';
-import { setAutoPlanActionIdNamespace } from 'adapters/autoPlan/autoPlanActions';
+} from 'engine/autoPlan/autoPlanResultMetadata';
+import { setAutoPlanActionIdNamespace } from 'engine/autoPlan/autoPlanActions';
 import type {
   AutoPlanTrialWorkerMessage,
   AutoPlanTrialWorkerRequest,
