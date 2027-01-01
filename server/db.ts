@@ -1,11 +1,18 @@
 import sql from 'mssql/msnodesqlv8';
+import type { DataSource } from 'typeorm';
+import { createDataSource, DEFAULT_CONNECTION_STRING } from './dataSource';
+
+export { DEFAULT_CONNECTION_STRING } from './dataSource';
 
 export type Db = sql.ConnectionPool;
 export type Queryable = sql.ConnectionPool | sql.Transaction;
 export type Params = Record<string, unknown>;
 
-export const DEFAULT_CONNECTION_STRING =
-  'Driver={ODBC Driver 17 for SQL Server};Server=(localdb)\\ProjectModels;Database=Pokemans;Trusted_Connection=yes;';
+// The ORM pool is separate from the legacy pool until the remaining queries migrate.
+const ormConnections = new WeakMap<
+  Db,
+  { connectionString: string; source?: Promise<DataSource> }
+>();
 
 const MIGRATIONS: string[] = [
   `
@@ -92,6 +99,8 @@ const MIGRATIONS: string[] = [
   `,
 ];
 
+export const LEGACY_MIGRATION_COUNT = MIGRATIONS.length;
+
 export async function query<T = Record<string, unknown>>(
   target: Queryable,
   text: string,
@@ -149,15 +158,52 @@ export async function migrate(db: Db): Promise<void> {
       });
     });
   }
+  await (await getOrm(db)).runMigrations();
 }
 
 export function createPool(connectionString: string): Db {
-  return new sql.ConnectionPool({ connectionString, driver: 'msnodesqlv8' } as unknown as sql.config);
+  const pool = new sql.ConnectionPool({
+    connectionString,
+    driver: 'msnodesqlv8',
+  } as unknown as sql.config);
+  ormConnections.set(pool, { connectionString });
+  return pool;
+}
+
+export function getOrm(db: Db): Promise<DataSource> {
+  const connection = ormConnections.get(db);
+  if (!connection)
+    throw new Error('Database pool was not created by createPool.');
+  if (!connection.source) {
+    const source = createDataSource(connection.connectionString);
+    connection.source = source.initialize().catch((error: unknown) => {
+      connection.source = undefined;
+      throw error;
+    });
+  }
+  return connection.source;
+}
+
+export async function closeDatabase(db: Db): Promise<void> {
+  const connection = ormConnections.get(db);
+  try {
+    if (connection?.source) {
+      const source = await connection.source;
+      await source.destroy();
+    }
+  } finally {
+    await db.close();
+  }
 }
 
 export async function openDatabase(connectionString = DEFAULT_CONNECTION_STRING): Promise<Db> {
   const pool = createPool(connectionString);
-  await pool.connect();
-  await migrate(pool);
-  return pool;
+  try {
+    await pool.connect();
+    await migrate(pool);
+    return pool;
+  } catch (error) {
+    await closeDatabase(pool);
+    throw error;
+  }
 }
