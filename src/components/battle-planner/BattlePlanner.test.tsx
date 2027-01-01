@@ -437,6 +437,11 @@ describe('battle planner turn summary', () => {
     expect(
       screen.getByLabelText('Counter candidates per opponent'),
     ).toHaveValue('3');
+    const counterSwitches = screen.getByRole('checkbox', {
+      name: 'Search switches to counters (experimental)',
+    });
+    expect(counterSwitches).not.toBeChecked();
+    fireEvent.click(counterSwitches);
     expect(screen.getByLabelText('Search budget (nodes)')).toHaveValue(1500);
     fireEvent.change(screen.getByLabelText('Search budget (nodes)'), {
       target: { value: '0' },
@@ -461,6 +466,11 @@ describe('battle planner turn summary', () => {
       screen.getByLabelText('Counter candidates per opponent'),
     ).toHaveValue('5');
     expect(screen.getByLabelText('Search budget (nodes)')).toHaveValue(3000);
+    expect(
+      screen.getByRole('checkbox', {
+        name: 'Search switches to counters (experimental)',
+      }),
+    ).toBeChecked();
     fireEvent.click(screen.getByRole('button', { name: 'Auto plan battle' }));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(TestPlannerWorker.latest.postMessage).toHaveBeenCalledOnce();
@@ -474,6 +484,10 @@ describe('battle planner turn summary', () => {
     expect(
       TestPlannerWorker.latest.postMessage.mock.calls[0][0].searchNodeBudget,
     ).toBe(3000);
+    expect(
+      TestPlannerWorker.latest.postMessage.mock.calls[0][0]
+        .searchCounterSwitches,
+    ).toBe(true);
     unmount();
   });
 
@@ -1052,6 +1066,7 @@ describe('battle planner turn summary', () => {
       useRunAndBunAi: true,
       safety: 'no-death',
       opponentMoves: { mode: 'threshold', minimumPercent: 15 },
+      searchCounterSwitches: true,
     };
     const summary = JSON.stringify({
       format: 'battle-plan-diagnostic-v1',
@@ -1074,6 +1089,11 @@ describe('battle planner turn summary', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: 'Open summary' }));
     fireEvent.click(screen.getByRole('button', { name: 'Auto plan' }));
+    expect(
+      screen.getByRole('checkbox', {
+        name: 'Search switches to counters (experimental)',
+      }),
+    ).toBeChecked();
     expect(screen.getByLabelText('Opponent moves considered')).toHaveValue(
       'threshold',
     );

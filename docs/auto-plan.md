@@ -18,6 +18,12 @@ initial counter shortlist defaults to three candidates per opponent and the
 full-width search budget defaults to 1,500 nodes; both can be changed in the
 Auto plan dialog. The lower-level API defaults to `any` risk, width 3, three
 counter candidates and 1,500 search nodes if those options are omitted.
+The experimental **Search switches to counters** setting prioritizes potential
+counters and possible intermediate switch-ins, including Pokémon that cannot
+deal damage. It also retains safe switch-only states for a further pivot.
+Chip damage remains available when needed to set up a counter. The setting
+changes search order, not the safety rules or node budget; estimates do not
+prove that a switch or move is safe, and the planner may still miss a line.
 Accurate species, stats, HP, abilities, moves, items and field conditions matter:
 the planner cannot account for information it was not given. An empty opponent
 held-item slot means no item, not an unknown item.

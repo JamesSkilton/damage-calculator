@@ -83,6 +83,8 @@ export function formatPlanDiagnostic({
   results,
   attempt,
   includeDetails,
+  expectedOutcome,
+  referencePlanNotes,
 }: {
   fightName?: string;
   input: FullAutoPlanInput;
@@ -92,13 +94,52 @@ export function formatPlanDiagnostic({
   results: readonly BattlePlanStepResult[];
   attempt?: AutoPlanAttempt;
   includeDetails: boolean;
+  expectedOutcome?: 'win' | 'specific-line';
+  referencePlanNotes?: string;
 }): string {
   const result = attempt?.result;
   const { decisionTrace, conditionalPlan, ...resultSummary } = result ?? {};
+  const referenceNotes = referencePlanNotes?.trim();
   return JSON.stringify(
     {
       format: 'battle-plan-diagnostic-v1',
       fightName,
+      analysisRequest: {
+        purpose: 'diagnose-auto-planner-shortfall',
+        expectedOutcome: expectedOutcome ?? 'unspecified',
+        referencePlan:
+          actions.length > 0
+            ? {
+                source: 'current-edited-line',
+                actionCount: actions.length,
+                actions,
+                notes: referenceNotes || undefined,
+              }
+            : {
+                source: 'current-edited-line',
+                actionCount: 0,
+                actions: [],
+                notes: referenceNotes || undefined,
+              },
+        comparison:
+          attempt?.status === 'completed' && result
+            ? {
+                referenceLineIsAvailable: actions.length > 0,
+                autoPlanOutcome: result.outcome,
+                autoPlanTurns: result.turns,
+                autoPlanStartingAttackerId: result.startingAttackerId,
+                autoPlanRemainingOpponentIds: result.remainingOpponentIds,
+                autoPlanBossOpponentId: result.bossOpponentId,
+                autoPlanSafetyTierAchieved: result.safetyTierAchieved,
+                autoPlanNotes: result.notes,
+                autoPlanRiskSources: result.riskSources,
+              }
+            : {
+                referenceLineIsAvailable: actions.length > 0,
+                autoPlanStatus: attempt?.status ?? 'not-run',
+                autoPlanError: attempt?.error,
+              },
+      },
       currentBattle: {
         input,
         attacker,

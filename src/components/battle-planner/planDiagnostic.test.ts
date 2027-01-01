@@ -125,3 +125,59 @@ it('includes width-one lead rankings in the compact summary', () => {
   );
   expect(selected?.example.candidateCost).toHaveLength(7);
 });
+
+it('adds an explicit reference plan and expected outcome for AI diagnosis', () => {
+  const input = {
+    ...camperGavi,
+    attackerRoster: camperGavi.attackerRoster.slice(0, 3),
+    defenderRoster: camperGavi.defenderRoster.slice(0, 2),
+    beamWidth: 3,
+    safety: 'any' as const,
+  };
+  const result = buildFullAutoPlanAtSafety(input, 100, new Map(), new Map());
+  const actions = [
+    { id: 'reference-1', actor: 'attacker', type: 'state' },
+  ] as never[];
+  const diagnostic = JSON.parse(
+    formatPlanDiagnostic({
+      fightName: 'Camper Gavi',
+      input,
+      attacker: input.attackerRoster[0].combatant,
+      defender: input.defenderRoster[0].combatant,
+      actions,
+      results: [],
+      attempt: { fightName: 'Camper Gavi', input, status: 'completed', result },
+      includeDetails: false,
+      expectedOutcome: 'specific-line',
+      referencePlanNotes: 'Protect until the switch is available.',
+    }),
+  ) as {
+    analysisRequest: {
+      purpose: string;
+      expectedOutcome: string;
+      referencePlan: {
+        source: string;
+        actionCount: number;
+        notes: string;
+      };
+      comparison: {
+        referenceLineIsAvailable: boolean;
+        autoPlanOutcome: string;
+      };
+    };
+  };
+
+  expect(diagnostic.analysisRequest).toMatchObject({
+    purpose: 'diagnose-auto-planner-shortfall',
+    expectedOutcome: 'specific-line',
+    referencePlan: {
+      source: 'current-edited-line',
+      actionCount: 1,
+      notes: 'Protect until the switch is available.',
+    },
+    comparison: {
+      referenceLineIsAvailable: true,
+      autoPlanOutcome: result.outcome,
+    },
+  });
+});

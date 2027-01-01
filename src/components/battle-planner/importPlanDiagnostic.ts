@@ -202,6 +202,11 @@ export function importPlanDiagnostic(
     typeof rawInput.lockStartingAttacker !== 'boolean'
   )
     throw new Error('Invalid starting-lead setting.');
+  if (
+    rawInput.searchCounterSwitches !== undefined &&
+    typeof rawInput.searchCounterSwitches !== 'boolean'
+  )
+    throw new Error('Invalid counter-switch search setting.');
   if (rawInput.availableItems !== undefined) {
     if (!Array.isArray(rawInput.availableItems))
       throw new Error('Invalid available items.');
