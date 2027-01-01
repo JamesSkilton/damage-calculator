@@ -480,6 +480,10 @@ function BattlePlannerContent({
     useState(false);
   const [diagnosticText, setDiagnosticText] = useState('');
   const [copyDiagnosticStatus, setCopyDiagnosticStatus] = useState('');
+  const [diagnosticExpectedOutcome, setDiagnosticExpectedOutcome] = useState<
+    'unspecified' | 'win' | 'specific-line'
+  >('unspecified');
+  const [diagnosticReferenceNotes, setDiagnosticReferenceNotes] = useState('');
   const [importText, setImportText] = useState('');
   const [importFile, setImportFile] = useState<File>();
   const [importLoading, setImportLoading] = useState(false);
@@ -515,6 +519,9 @@ function BattlePlannerContent({
   );
   const [counterCandidateLimit, setCounterCandidateLimit] = useState(
     importedInput?.counterCandidateLimit ?? 3,
+  );
+  const [searchCounterSwitches, setSearchCounterSwitches] = useState(
+    importedInput?.searchCounterSwitches ?? false,
   );
   const [searchBudgetInput, setSearchBudgetInput] = useState(
     String(importedInput?.searchNodeBudget ?? DEFAULT_FULL_PLAN_SEARCH_NODES),
@@ -677,6 +684,7 @@ function BattlePlannerContent({
     availableItems: inventory,
     beamWidth: autoPlanWidth,
     counterCandidateLimit,
+    searchCounterSwitches,
     searchNodeBudget,
   };
   const planKey = JSON.stringify([autoPlanInput, actions]);
@@ -686,7 +694,13 @@ function BattlePlannerContent({
   useEffect(() => {
     setDiagnosticText('');
     setCopyDiagnosticStatus('');
-  }, [planKey, currentFightName, includeDiagnosticDetails]);
+  }, [
+    planKey,
+    currentFightName,
+    includeDiagnosticDetails,
+    diagnosticExpectedOutcome,
+    diagnosticReferenceNotes,
+  ]);
   useEffect(() => {
     latestPlanKey.current = planKey;
   }, [planKey]);
@@ -2066,6 +2080,24 @@ function BattlePlannerContent({
               </div>
             )}
             <div className="mb-3">
+              <label className="d-flex align-items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={searchCounterSwitches}
+                  onChange={(event) =>
+                    setSearchCounterSwitches(event.target.checked)
+                  }
+                />
+                Search switches to counters (experimental)
+              </label>
+              <p className="form-text mb-0">
+                Tries direct switches and pivots to potential counters within
+                the same search budget. Chip damage may help a counter finish.
+                Switches and opponent responses still use the selected safety
+                checks.
+              </p>
+            </div>
+            <div className="mb-3">
               <label
                 className="form-label fw-semibold"
                 htmlFor="auto-plan-candidates"
@@ -2225,6 +2257,46 @@ function BattlePlannerContent({
           />
           Include full search trace and conditional responses (may be large)
         </label>
+        <label
+          className="form-label small"
+          htmlFor={`${importId}-expected-outcome`}
+        >
+          What should the battle result be?
+        </label>
+        <select
+          id={`${importId}-expected-outcome`}
+          className="form-select form-select-sm mb-2"
+          value={diagnosticExpectedOutcome}
+          onChange={(event) =>
+            setDiagnosticExpectedOutcome(
+              event.target.value === 'win'
+                ? 'win'
+                : event.target.value === 'specific-line'
+                  ? 'specific-line'
+                  : 'unspecified',
+            )
+          }
+        >
+          <option value="unspecified">Not specified</option>
+          <option value="win">The battle should be winnable</option>
+          <option value="specific-line">
+            The current edited line is the intended line
+          </option>
+        </select>
+        <label
+          className="form-label small"
+          htmlFor={`${importId}-reference-notes`}
+        >
+          Reference line notes
+        </label>
+        <textarea
+          id={`${importId}-reference-notes`}
+          className="form-control font-monospace mb-2"
+          rows={3}
+          value={diagnosticReferenceNotes}
+          onChange={(event) => setDiagnosticReferenceNotes(event.target.value)}
+          placeholder="Describe the intended sequence, where the opponent differs, or why the current line should work."
+        />
         <div className="d-flex flex-wrap gap-2 mb-2">
           <button
             type="button"
@@ -2240,6 +2312,11 @@ function BattlePlannerContent({
                   results,
                   attempt: lastAutoPlanAttempt,
                   includeDetails: includeDiagnosticDetails,
+                  expectedOutcome:
+                    diagnosticExpectedOutcome === 'unspecified'
+                      ? undefined
+                      : diagnosticExpectedOutcome,
+                  referencePlanNotes: diagnosticReferenceNotes,
                 }),
               );
               setCopyDiagnosticStatus('');
@@ -2265,6 +2342,33 @@ function BattlePlannerContent({
               }}
             >
               Copy summary
+            </button>
+          )}
+          {diagnosticText && (
+            <button
+              type="button"
+              className="btn btn-sm btn-outline-secondary"
+              onClick={() => {
+                const blob = new Blob([diagnosticText], {
+                  type: 'application/json',
+                });
+                const url = URL.createObjectURL(blob);
+                const link = document.createElement('a');
+                const safeFightName =
+                  currentFightName
+                    ?.trim()
+                    .replace(/[^a-z0-9]+/gi, '-')
+                    .replace(/^-|-$/g, '') || 'battle';
+                link.href = url;
+                link.download = `${safeFightName}-battle-plan-diagnostic.json`;
+                document.body.appendChild(link);
+                link.click();
+                link.remove();
+                URL.revokeObjectURL(url);
+                setCopyDiagnosticStatus('Downloaded.');
+              }}
+            >
+              Download summary
             </button>
           )}
         </div>

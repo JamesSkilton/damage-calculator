@@ -1104,11 +1104,88 @@ function searchFullBattleAtSafety(
             (a.riskyTurns ?? Number.MAX_SAFE_INTEGER) -
               (b.riskyTurns ?? Number.MAX_SAFE_INTEGER),
         );
-      const shortlistedIds = new Set(
-        rankedCounters
-          .slice(0, counterCandidateLimit)
-          .map(({ entry }) => entry.id),
+      const counterTargets = input.searchCounterSwitches
+        ? attackerLeft
+            .flatMap((entry) => {
+              const analysis = matchupAnalyses.get(
+                `${entry.id}\u0000${defenderEntry.id}`,
+              );
+              return analysis && analysis.minDamage > 0
+                ? [{ entry, analysis }]
+                : [];
+            })
+            .sort(
+              (a, b) =>
+                Number(b.analysis.safe) - Number(a.analysis.safe) ||
+                (a.analysis.turnsToKo ?? Number.MAX_SAFE_INTEGER) -
+                  (b.analysis.turnsToKo ?? Number.MAX_SAFE_INTEGER) ||
+                Number(b.entry.id === state.attackerId) -
+                  Number(a.entry.id === state.attackerId) ||
+                b.analysis.minDamage - a.analysis.minDamage,
+            )
+        : [];
+      const target = counterTargets[0];
+      const pivotCandidates = target
+        ? attackerLeft
+            .filter(
+              (entry) =>
+                entry.id !== state.attackerId && entry.id !== target.entry.id,
+            )
+            .flatMap((entry) => {
+              const analysis = matchupAnalyses.get(
+                `${entry.id}\u0000${defenderEntry.id}`,
+              );
+              if (!analysis) return [];
+              const hp =
+                state.hp.get(entry.id) ??
+                input.initialPartyState?.[entry.id]?.hp.min ??
+                (entry.combatant.currentHp > 0
+                  ? entry.combatant.currentHp
+                  : analysis.attackerMaxHp);
+              return [{ entry, margin: hp - analysis.opponentDamage }];
+            })
+            .sort((a, b) => b.margin - a.margin)
+        : [];
+      const pivotSlots = Math.min(
+        pivotCandidates.length,
+        Math.max(1, Math.floor(counterCandidateLimit / 2)),
       );
+      const shortlistedIds = new Set(
+        input.searchCounterSwitches
+          ? counterTargets
+              .filter(({ entry }) => entry.id !== state.attackerId)
+              .slice(0, counterCandidateLimit - pivotSlots)
+              .map(({ entry }) => entry.id)
+          : rankedCounters
+              .slice(0, counterCandidateLimit)
+              .map(({ entry }) => entry.id),
+      );
+      const pivotIds = new Set(
+        shortlistOnly ? [] : pivotCandidates.map(({ entry }) => entry.id),
+      );
+      for (const candidate of pivotCandidates) {
+        if (shortlistedIds.size >= counterCandidateLimit) break;
+        if (shortlistedIds.has(candidate.entry.id)) continue;
+        shortlistedIds.add(candidate.entry.id);
+        pivotIds.add(candidate.entry.id);
+        recordDecision(
+          decisionTrace,
+          `counter switch shortlist vs ${defenderEntry.label}`,
+          `${candidate.entry.label} then ${target!.entry.label}`,
+          0,
+          undefined,
+          'considered',
+          'Estimated pivot toward a potential counter; every switch and response requires simulation.',
+        );
+      }
+      for (const { entry } of counterTargets) {
+        if (shortlistedIds.size >= counterCandidateLimit) break;
+        if (entry.id !== state.attackerId) shortlistedIds.add(entry.id);
+      }
+      for (const { entry } of rankedCounters) {
+        if (shortlistedIds.size >= counterCandidateLimit) break;
+        shortlistedIds.add(entry.id);
+      }
       const attackers = [
         ...attackerLeft.filter((entry) => entry.id === state.attackerId),
         ...attackerLeft.filter(
@@ -1255,7 +1332,7 @@ function searchFullBattleAtSafety(
                 branch.fainted.has(entry.id) ||
                 (strict &&
                   branch.results
-                    .slice(history.length)
+                    .slice(state.results.length)
                     .some((step) => step.attackerHp.min === 0));
               recordDecision(
                 decisionTrace,
@@ -1279,7 +1356,7 @@ function searchFullBattleAtSafety(
                 branch.fainted.has(entry.id) ||
                 (strict &&
                   branch.results
-                    .slice(history.length)
+                    .slice(state.results.length)
                     .some((step) => step.attackerHp.min === 0)),
             );
             if (unsafeBranch && strict) {
@@ -1336,7 +1413,7 @@ function searchFullBattleAtSafety(
             !rejectionReason &&
             strict &&
             trial.results
-              .slice(history.length)
+              .slice(state.results.length)
               .some((step) => step.attackerHp.min === 0)
           ) {
             rejectionReason =
@@ -1392,7 +1469,15 @@ function searchFullBattleAtSafety(
                   (before) => before.name === move.name,
                 ),
             ));
-        if (changesPredictedMove && searchBudget.remaining > 0) {
+        const counterPivot =
+          input.searchCounterSwitches &&
+          switching &&
+          !attackerFainted &&
+          pivotIds.has(entry.id);
+        if (
+          (changesPredictedMove || counterPivot) &&
+          searchBudget.remaining > 0
+        ) {
           searchBudget.remaining--;
           const pivot = {
             ...trial,
@@ -1412,7 +1497,9 @@ function searchFullBattleAtSafety(
             0,
             pivot.hp.get(entry.id),
             'considered',
-            'Retained as a switch-only state so another switch can be considered.',
+            counterPivot && !changesPredictedMove
+              ? 'Retained as a switch-only state to search a route to a counter.'
+              : 'Retained as a switch-only state so another switch can be considered.',
           );
           expanded.push(pivot);
           if (trace) stateTraces.set(pivot, trace);

@@ -80,6 +80,8 @@ export interface FullAutoPlanInput {
   beamWidth?: number;
   /** Initial number of counter candidates per opponent, before expanding the search. Defaults to 3. */
   counterCandidateLimit?: number;
+  /** Explore potential pivots that can bring a counter into the matchup. */
+  searchCounterSwitches?: boolean;
   /** Maximum nodes for a full-width whole-battle search. Defaults to 1500. */
   searchNodeBudget?: number;
   /** Completed actions in the current battle, to retain and continue from. */
