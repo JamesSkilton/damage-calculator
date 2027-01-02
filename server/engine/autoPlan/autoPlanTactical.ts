@@ -38,6 +38,7 @@ import {
 } from './autoPlanMoves';
 
 import { nextId } from './autoPlanActions';
+import { activeLineFollower } from './autoPlanFollow';
 import { recordDecision } from './autoPlanTrace';
 
 const BEAM_WIDTH = 3;
@@ -46,16 +47,11 @@ const MAX_ZERO_RISK_POLICY_NODES = 500;
 const MAX_CHIP_TURNS = 2;
 type Line = AutoPlanLine;
 
-export function searchWithItem(
+/** The rules for playing single turns of one matchup; null if either Pokémon is missing. */
+export function createMatchupTurns(
   input: AutoPlanInput,
   item: string | undefined,
-  damagingMoves: readonly BattlePlanMove[],
-  setupMoves: readonly BattlePlanMove[],
-  statusMoves: readonly BattlePlanMove[],
-  trace?: AutoPlanDecisionTraceEntry[],
-  topK = 1,
-  maxTurns = MAX_TURNS,
-): Candidate[] {
+) {
   const { generation, field } = input;
   const attackerRoster = input.attackerRoster.map((entry) =>
     entry.id === input.attackerRosterId
@@ -69,16 +65,7 @@ export function searchWithItem(
   const defenderEntry = input.defenderRoster.find(
     (entry) => entry.id === input.defenderRosterId,
   );
-  if (!attackerEntry || !defenderEntry) return [];
-  const orderedDamagingMoves = orderMovesForSearch(
-    generation,
-    attacker,
-    input.defender,
-    field,
-    damagingMoves,
-    input.defenderMoves,
-    Boolean(input.simulationHistory),
-  );
+  if (!attackerEntry || !defenderEntry) return null;
 
   const history = input.simulationHistory;
   const simulateIncrementally = createBattlePlanResultSimulator(
@@ -152,11 +139,9 @@ export function searchWithItem(
   const pendingMove = (line: Line, id: string) =>
     (line.results.at(-1) ?? historyResults.at(-1))?.chargingMoves?.[id];
 
-  const chooseDefenderMoves = (line: Line): BattlePlanMove[] => {
-    const pending = pendingMove(line, defenderEntry.id);
-    if (pending) return [pending];
+  const rankResponses = (line: Line) => {
     const last = line.results.at(-1);
-    const ranked = rankDefenderMoves({
+    return rankDefenderMoves({
       generation,
       ai: live(defenderEntry, 'defender', line),
       player: live(attackerEntry, 'attacker', line),
@@ -174,7 +159,16 @@ export function searchWithItem(
       requireProbabilities:
         input.safety === 'no-death' && !!input.opponentMoves,
     });
-    return selectDefenderMoves(ranked, input.safety, input.opponentMoves);
+  };
+
+  const chooseDefenderMoves = (line: Line): BattlePlanMove[] => {
+    const pending = pendingMove(line, defenderEntry.id);
+    if (pending) return [pending];
+    return selectDefenderMoves(
+      rankResponses(line),
+      input.safety,
+      input.opponentMoves,
+    );
   };
 
   /** Plays one turn: both sides act in speed/priority order, then the turn closes unless the fight ended. */
@@ -361,6 +355,56 @@ export function searchWithItem(
     }
     return { line: current };
   };
+
+  return {
+    attacker,
+    attackerRoster,
+    attackerEntry,
+    defenderEntry,
+    history,
+    historyResults,
+    live,
+    speedOf,
+    strict,
+    pendingMove,
+    rankResponses,
+    chooseDefenderMoves,
+    playTurnAgainstMove,
+  };
+}
+
+export function searchWithItem(
+  input: AutoPlanInput,
+  item: string | undefined,
+  damagingMoves: readonly BattlePlanMove[],
+  setupMoves: readonly BattlePlanMove[],
+  statusMoves: readonly BattlePlanMove[],
+  trace?: AutoPlanDecisionTraceEntry[],
+  topK = 1,
+  maxTurns = MAX_TURNS,
+): Candidate[] {
+  const turns = createMatchupTurns(input, item);
+  if (!turns) return [];
+  const {
+    attacker,
+    attackerEntry,
+    defenderEntry,
+    live,
+    speedOf,
+    pendingMove,
+    chooseDefenderMoves,
+    playTurnAgainstMove,
+  } = turns;
+  const { generation, field } = input;
+  const orderedDamagingMoves = orderMovesForSearch(
+    generation,
+    attacker,
+    input.defender,
+    field,
+    damagingMoves,
+    input.defenderMoves,
+    Boolean(input.simulationHistory),
+  );
   const playTurn = (
     line: Line,
     attackerMove: BattlePlanMove,
@@ -429,6 +473,22 @@ export function searchWithItem(
     };
   };
 
+  const follow = activeLineFollower();
+  /** Records a move the line needs that the search does not even offer. */
+  const noteMissingOption = (
+    expected: ReturnType<NonNullable<typeof follow>['nextInMatchup']>,
+    options: readonly { move: BattlePlanMove }[],
+  ) => {
+    if (
+      expected?.kind === 'move' &&
+      expected.choice &&
+      !options.some(({ move }) => move.name === expected.choice)
+    )
+      follow!.note(
+        expected.depth,
+        `${expected.choice} is not offered as a move here (move filter, choice lock, or the one setup/status move already used).`,
+      );
+  };
   const locked = item !== undefined && CHOICE_ITEMS.has(item);
   const usableSetup = locked ? [] : setupMoves;
   const lineDecision = `move line (${input.attackerRosterId} vs ${input.defenderRosterId}; ${item ?? 'no item'})`;
@@ -453,9 +513,26 @@ export function searchWithItem(
         const responses = (initialResponses ??=
           chooseDefenderMoves(initialLine));
         const branches: { opponentMove: string; line: Line }[] = [];
+        const expected = follow?.nextInMatchup(initialLine.actions);
+        const noteChip = (reason: string) => {
+          if (
+            expected &&
+            (!expected.choice || expected.choice === move.name) &&
+            follow!.steps[expected.depth + 1]?.kind === 'switch'
+          )
+            follow!.note(
+              expected.depth,
+              `${move.name} then switching out is not kept: ${reason}`,
+            );
+        };
         for (const response of responses.length ? responses : [undefined]) {
           const result = playTurnAgainstMove(initialLine, move, response?.name);
-          if (!('line' in result)) break;
+          if (!('line' in result)) {
+            noteChip(
+              `against ${response?.name ?? 'no move'}: ${result.reason}`,
+            );
+            break;
+          }
           const end = result.line.results.at(-1)!;
           const initialDefenderHp =
             input.defender.currentHp > 0
@@ -464,8 +541,14 @@ export function searchWithItem(
           if (
             end.defenderHp.min === 0 ||
             end.defenderHp.max >= initialDefenderHp
-          )
+          ) {
+            noteChip(
+              end.defenderHp.min === 0
+                ? 'some roll knocks the opponent out, so it is not a sure chip hit.'
+                : 'it does not lower the opponent HP.',
+            );
             break;
+          }
           branches.push({
             opponentMove: response?.name ?? 'no move',
             line: result.line,
@@ -479,7 +562,12 @@ export function searchWithItem(
               lastDefenderHp(line) >= lastDefenderHp(other),
           ),
         );
-        if (!representative) continue;
+        if (!representative) {
+          noteChip(
+            'no single opponent response is the worst case for both your HP and theirs.',
+          );
+          continue;
+        }
         const hpRisk = estimateLineFaintProbability(
           input,
           representative.line,
@@ -518,7 +606,13 @@ export function searchWithItem(
           terminalLines: readonly Line[];
         }
       | undefined => {
+      const expected = follow?.nextInMatchup(line.actions);
       if (turn > maxTurns || policyNodes++ >= MAX_ZERO_RISK_POLICY_NODES) {
+        if (expected)
+          follow!.note(
+            expected.depth,
+            `The matchup search hit its limit (${maxTurns} turns or ${MAX_ZERO_RISK_POLICY_NODES} positions).`,
+          );
         return undefined;
       }
       const options: {
@@ -546,8 +640,13 @@ export function searchWithItem(
       if (!charging && !locked && !line.statusUsed) {
         for (const move of statusMoves) options.push({ move, status: true });
       }
+      noteMissingOption(expected, options);
       let rankedResponses: BattlePlanMove[] | undefined;
-      for (const { move, setup, status } of options) {
+      for (const [optionIndex, { move, setup, status }] of options.entries()) {
+        const noteFailure = (reason: string) => {
+          if (expected?.choice === move.name)
+            follow!.note(expected.depth, `${move.name} rejected: ${reason}`);
+        };
         const responses = (rankedResponses ??= chooseDefenderMoves(line));
         const considered = responses.length ? responses : [undefined];
         const branches: {
@@ -563,6 +662,9 @@ export function searchWithItem(
           const result = playTurnAgainstMove(line, move, response?.name, setup);
           if (!('line' in result)) {
             failed = true;
+            noteFailure(
+              `against ${response?.name ?? 'no move'}: ${result.reason}`,
+            );
             recordDecision(
               trace,
               `opponent response (${input.safety}) on turn ${turn}`,
@@ -590,6 +692,9 @@ export function searchWithItem(
           const continuation = won ? undefined : solvePolicy(child, turn + 1);
           if (!won && !continuation) {
             failed = true;
+            noteFailure(
+              `against ${response?.name ?? 'no move'}, no follow-up was found that knocks out this opponent.`,
+            );
             if (responseTrace) {
               responseTrace.reason =
                 'Continuation unresolved within the tactical search limits.';
@@ -615,6 +720,16 @@ export function searchWithItem(
           });
         }
         if (failed || branches.length !== considered.length) continue;
+        if (
+          expected?.kind === 'move' &&
+          options
+            .slice(optionIndex + 1)
+            .some((option) => option.move.name === expected.choice)
+        )
+          follow!.note(
+            expected.depth,
+            `${expected.choice} was never tried: the planner stops at the first move that works, here ${move.name}.`,
+          );
         const terminalLines = branches.flatMap(
           (branch) => branch.terminalLines,
         );
@@ -721,9 +836,16 @@ export function searchWithItem(
       if (!charging && !locked && !line.statusUsed) {
         for (const move of statusMoves) options.push({ move, status: true });
       }
+      const expected = follow?.nextInMatchup(line.actions);
+      noteMissingOption(expected, options);
       for (const { move, setup, status } of options) {
         const result = playTurn(line, move, setup);
         if (!('line' in result)) {
+          if (expected?.choice === move.name)
+            follow!.note(
+              expected.depth,
+              `${move.name} rejected: ${result.reason}`,
+            );
           recordDecision(
             trace,
             lineDecision,
@@ -775,6 +897,11 @@ export function searchWithItem(
             input.preferRemainingHp,
           );
           found.splice(0, found.length, ...retained);
+          if (expected?.choice === move.name && !retained.includes(candidate))
+            follow!.note(
+              expected.depth,
+              `${move.name} knocks out, but ${topK} other line(s) for this matchup ranked higher.`,
+            );
           if (
             isBetter(
               candidate,
@@ -848,6 +975,13 @@ export function searchWithItem(
     ];
     const retained = new Set(nextBeam);
     for (const line of next) {
+      // The search continues from this line only if the line still matches after it.
+      const expected = follow?.nextInMatchup(line.actions);
+      if (expected && !retained.has(line))
+        follow!.note(
+          expected.depth - 1,
+          `Your line was pruned by the per-turn beam inside the matchup (keeps ${nextBeam.length} of ${next.length}, by opponent HP).`,
+        );
       const branch = branchTraces.get(line);
       if (!branch || branch.status !== 'considered') continue;
       if (retained.has(line)) {
@@ -885,6 +1019,17 @@ export function searchWithItem(
     input.preferRemainingHp,
   );
   const retainedCandidates = new Set(candidates);
+  const chipNext = chipLine && follow?.nextInMatchup(chipLine.actions);
+  const wanted = follow?.nextInMatchup([]);
+  if (
+    wanted?.kind === 'move' &&
+    follow!.steps[wanted.depth + 1]?.kind === 'switch' &&
+    !chipNext
+  )
+    follow!.note(
+      wanted.depth,
+      'Only one hit-then-switch line is kept per matchup (the most damage), and it is not yours.',
+    );
   if (chipLine) {
     const chipRisk = estimateLineFaintProbability(
       input,

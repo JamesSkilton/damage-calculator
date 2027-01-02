@@ -62,6 +62,7 @@ export function buildFullAutoPlan(
   input: FullAutoPlanInput,
   onProgress?: (progress: AutoPlanProgress) => void,
   onCandidate?: (plan: AutoPlanResult) => void,
+  options?: { requestedSafetyOnly?: boolean },
 ): AutoPlanResult {
   const responseNote = opponentMoveSelectionNote(input);
   const searchNodeBudget = resolveFullPlanSearchBudget(input.searchNodeBudget);
@@ -70,7 +71,9 @@ export function buildFullAutoPlan(
     requested === 'crit-safe'
       ? ['crit-safe']
       : requested === 'no-death'
-        ? ['no-death', 'any']
+        ? options?.requestedSafetyOnly
+          ? ['no-death']
+          : ['no-death', 'any']
         : ['any'];
   const unknownInfo =
     requested === 'crit-safe'
