@@ -18,6 +18,8 @@
     "server:dev": "tsx watch --tsconfig tsconfig.server.json server/index.ts",
     "db:migrate": "tsx --tsconfig tsconfig.server.json server/scripts/runMigrations.ts",
     "db:migration:generate": "tsx --tsconfig tsconfig.server.json server/scripts/generateMigration.ts",
+    "why": "tsx --tsconfig tsconfig.app.json scripts/why.ts",
+    "cases": "tsx --tsconfig tsconfig.app.json scripts/cases.ts",
     "test": "vitest run",
     "typecheck": "tsc -b"
   },

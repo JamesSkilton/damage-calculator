@@ -2,7 +2,6 @@ import type {
   BattlePlanAction,
   BattlePlanRosterEntry,
 } from 'domain/battlePlan';
-import type { BattleStatBoosts } from 'domain/shared';
 import { buildBattlePlanResults } from '../battlePlan';
 import { chooseAiSwitchIn } from '../runAndBunAi';
 import type {
@@ -35,6 +34,7 @@ import {
   conditionalBattleStatesCompatible,
   conditionalOutcomesCompatible,
 } from './autoPlanConditional';
+import { activeLineFollower } from './autoPlanFollow';
 import {
   estimateLineFaintProbability,
   hpDistributionFromRange,
@@ -48,14 +48,12 @@ import {
   counterQualityFor,
   safeAnswersFor,
 } from './autoPlanMatchups';
+import { CHOICE_ITEMS, entryMoves } from './autoPlanMoves';
 import {
-  SETUP_MOVES,
-  CHOICE_ITEMS,
-  entryMoves,
-  rankDefenderMoves,
-  selectDefenderMoves,
-  worstCaseMove,
-} from './autoPlanMoves';
+  predictNextDefender,
+  stateResponses,
+  switchResponseActions,
+} from './autoPlanResponses';
 import {
   buildFullAutoPlanNotes,
   getRiskSourcesFromResults,
@@ -508,30 +506,8 @@ function searchFullBattleAtSafety(
     state: BattleState,
   ): BattlePlanRosterEntry => snapshotBattleRosterEntry(entry, state, input);
 
-  const defenderMovesFor = (state: BattleState) => {
-    const ai = findEntry(input.defenderRoster, state.defenderId)!;
-    const player = findEntry(input.attackerRoster, state.attackerId)!;
-    const pending = state.results.at(-1)?.chargingMoves?.[ai.id];
-    if (pending) return [pending];
-    const aiLive = snapshot(ai, state).combatant;
-    const playerLive = snapshot(player, state).combatant;
-    const aiMoves = entryMoves(ai);
-    const ranked = rankDefenderMoves({
-      generation,
-      ai: aiLive,
-      player: playerLive,
-      field: state.results.at(-1)?.field ?? input.field,
-      useCurrentTypes: Boolean(history.length),
-      aiMoves,
-      playerMoves: entryMoves(player),
-      firstTurnOut: state.defenderFirstTurnOut,
-      berry: state.results.at(-1)?.eatenBerries[ai.id] ?? 'no',
-      useRunAndBunAi: input.useRunAndBunAi,
-      requireProbabilities:
-        input.safety === 'no-death' && !!input.opponentMoves,
-    });
-    return selectDefenderMoves(ranked, input.safety, input.opponentMoves);
-  };
+  const defenderMovesFor = (state: BattleState) =>
+    stateResponses(input, state, Boolean(history.length));
 
   const alive = aliveBattleRoster;
   const carriedPartyIds = new Set(
@@ -661,6 +637,21 @@ function searchFullBattleAtSafety(
     beforePolicy?: AutoPlanConditionalPlan,
   ): BattleState | undefined => {
     const fail = (reason: string): undefined => {
+      const follow = activeLineFollower();
+      const expected = follow?.next(prefix.actions, prefix.leadId);
+      // Other switch-ins and moves tried from this position are not the line's.
+      if (
+        expected &&
+        (!expected.choice ||
+          policy.attackerMove ===
+            (expected.kind === 'switch'
+              ? `Switch to ${follow!.label(expected.choice)}`
+              : expected.choice))
+      )
+        follow!.note(
+          expected.depth,
+          `Not every opponent response could be continued (${policy.attackerMove}): ${reason}`,
+        );
       recordDecision(
         decisionTrace,
         'conditional continuation',
@@ -971,10 +962,23 @@ function searchFullBattleAtSafety(
         : currentPolicy,
     };
   };
+  const follow = activeLineFollower();
+  // Continuations searched for opponent responses carry a longer history.
+  const atFollowRoot = history.length === follow?.historyLength;
+  if (
+    follow &&
+    !history.length &&
+    !states.some((state) => state.leadId === follow.leadId)
+  )
+    follow.note(
+      0,
+      `${follow.label(follow.leadId)} was not chosen to lead at search width ${beamWidth}.`,
+    );
   for (let iteration = 0; iteration < limit; iteration++) {
     onProgress?.(`searching battle step ${iteration + 1} of at most ${limit}`);
     const expanded: BattleState[] = [];
     const stateTraces = new Map<BattleState, AutoPlanDecisionTraceEntry>();
+    let checkpointExamined = false;
     stateExpansion: for (const state of states) {
       if (state.finished) {
         expanded.push(state);
@@ -1011,25 +1015,12 @@ function searchFullBattleAtSafety(
 
       const attackerFainted = state.fainted.has(state.attackerId);
       if (state.fainted.has(state.defenderId)) {
-        const playerEntry = findEntry(input.attackerRoster, state.attackerId)!;
-        const player = snapshot(playerEntry, state).combatant;
-        const candidates = defenderLeft.map((entry) => snapshot(entry, state));
-        const ranked = input.useRunAndBunAi
-          ? chooseAiSwitchIn({
-              generation,
-              player,
-              playerHp: player.currentHp,
-              playerMoves: entryMoves(playerEntry).map((move) => move.name),
-              field: state.results.at(-1)?.field ?? input.field,
-              useCombatantTypes: Boolean(history.length),
-              candidates: candidates.map((entry) => ({
-                id: entry.id,
-                combatant: entry.combatant,
-                moves: entry.moves.map((move) => move.name),
-              })),
-            })
-          : [];
-        const nextDefender = ranked[0]?.id ?? defenderLeft[0].id;
+        const nextDefender = predictNextDefender(
+          input,
+          state,
+          defenderLeft,
+          Boolean(history.length),
+        );
         const added: BattlePlanAction[] = [
           {
             id: nextId('defender'),
@@ -1199,10 +1190,29 @@ function searchFullBattleAtSafety(
       ];
       let generated = false;
       let conditionalVictory = false;
+      const expected = follow?.next(state.actions, state.leadId);
+      if (atFollowRoot && expected && expected.depth === follow!.only)
+        checkpointExamined = true;
+      const expectedId =
+        expected?.kind === 'switch' ? expected.choice : state.attackerId;
+      const expandedBefore = expanded.length;
+      if (expected && !attackers.some((entry) => entry.id === expectedId))
+        follow!.note(
+          expected.depth,
+          `${follow!.label(expectedId)} is not available: fainted, mid-charge, or the party already has ${MAX_PARTY_SIZE}.`,
+        );
       for (const entry of attackers) {
         const switching = entry.id !== state.attackerId;
-        if (shortlistOnly && switching && !shortlistedIds.has(entry.id))
+        const noteChoice = (message: string) => {
+          if (expected && entry.id === expectedId)
+            follow!.note(expected.depth, message);
+        };
+        if (shortlistOnly && switching && !shortlistedIds.has(entry.id)) {
+          noteChoice(
+            `${entry.label} was left out of the counter shortlist (limit ${counterCandidateLimit}) in the first pass.`,
+          );
           continue;
+        }
         let trial = state;
         let rejectionReason: string | undefined;
         let switchResponsePlan: AutoPlanConditionalPlan | undefined;
@@ -1230,44 +1240,10 @@ function searchFullBattleAtSafety(
             const conditionalResponses: AutoPlanConditionalPlan['responses'][number][] =
               [];
             const switchBranches = responses.map((hit) => {
-              const responseActions = [...incoming];
-              if (hit) {
-                responseActions.push({
-                  id: nextId('defender'),
-                  actor: 'defender',
-                  type: 'move',
-                  move: {
-                    ...worstCaseMove(generation, hit, input.safety),
-                    isCrit: input.safety === 'crit-safe' || hit.isCrit,
-                  },
-                });
-                const setup = SETUP_MOVES[hit.name];
-                if (setup) {
-                  const base =
-                    state.results.at(-1)?.boosts[defenderEntry.id] ??
-                    defenderEntry.combatant.boosts;
-                  const boosts = { ...base };
-                  for (const [stat, stages] of Object.entries(setup)) {
-                    const key = stat as keyof BattleStatBoosts;
-                    boosts[key] = Math.max(
-                      -6,
-                      Math.min(6, (boosts[key] ?? 0) + stages),
-                    );
-                  }
-                  responseActions.push({
-                    id: nextId('state'),
-                    actor: 'defender',
-                    type: 'state',
-                    source: 'turn',
-                    boosts,
-                  });
-                }
-              }
-              responseActions.push({
-                id: nextId('end-turn'),
-                actor: 'attacker',
-                type: 'end-turn',
-              });
+              const responseActions = [
+                ...incoming,
+                ...switchResponseActions(input, state, hit),
+              ];
               const branch = advance(
                 state,
                 responseActions,
@@ -1421,6 +1397,7 @@ function searchFullBattleAtSafety(
           }
         }
         if (rejectionReason) {
+          noteChoice(`Switching to ${entry.label}: ${rejectionReason}`);
           recordDecision(
             decisionTrace,
             `matchup against ${defenderEntry.label}`,
@@ -1504,7 +1481,14 @@ function searchFullBattleAtSafety(
           expanded.push(pivot);
           if (trace) stateTraces.set(pivot, trace);
           generated = true;
-        }
+        } else if (
+          switching &&
+          expected &&
+          follow!.steps[expected.depth + 1]?.kind === 'switch'
+        )
+          noteChoice(
+            'Two switches in a row: the first is not kept on its own because it does not change the predicted opponent move.',
+          );
         const attackerSnapshot = snapshot(entry, trial);
         const defenderSnapshot = snapshot(defenderEntry, trial);
         const previousChoiceMove =
@@ -1522,6 +1506,7 @@ function searchFullBattleAtSafety(
                       (action.type === 'move' && !action.move.skipped)),
                 )
             : undefined;
+        follow?.enterMatchup(trial.actions, trial.leadId);
         const segments = planSegment(
           {
             generation,
@@ -1568,7 +1553,9 @@ function searchFullBattleAtSafety(
           decisionTrace,
           beamWidth,
         );
+        follow?.leaveMatchup();
         if (segments.length === 0) {
+          noteChoice(`No viable move line was found for ${entry.label}.`);
           recordDecision(
             decisionTrace,
             `matchup against ${defenderEntry.label}`,
@@ -1626,6 +1613,9 @@ function searchFullBattleAtSafety(
               conditionalVictory = true;
               break;
             }
+            noteChoice(
+              `${entry.label}'s line was dropped: opponent responses leave different states and not all have a safe continuation.`,
+            );
             recordDecision(
               decisionTrace,
               `matchup against ${defenderEntry.label}`,
@@ -1718,6 +1708,19 @@ function searchFullBattleAtSafety(
         }
         if (conditionalVictory) break;
       }
+      if (
+        expected &&
+        !expanded
+          .slice(expandedBefore)
+          .some(
+            (next) =>
+              (follow!.depth(next.actions, next.leadId) ?? 0) > expected.depth,
+          )
+      )
+        follow!.note(
+          expected.depth,
+          `No state continuing with "${follow!.describe(expected)}" came out of this position.`,
+        );
       if (!generated) {
         expanded.push({
           ...state,
@@ -1735,6 +1738,35 @@ function searchFullBattleAtSafety(
     if (nodeBudgetReached && expanded.length === 0) expanded.push(...states);
     const { retained: nextStates, rejected } = retainBestStates(expanded);
     const retainedStates = new Set(nextStates);
+    if (follow && atFollowRoot) {
+      for (const candidateState of expanded) {
+        const matched = follow.depth(
+          candidateState.actions,
+          candidateState.leadId,
+        );
+        if (matched === null) continue;
+        if (atFollowRoot) follow.generated(matched);
+        if (retainedStates.has(candidateState)) {
+          if (atFollowRoot) follow.kept(matched);
+          continue;
+        }
+        const rejection = rejected.get(candidateState);
+        const preferred = rejection?.comparison;
+        follow.note(
+          Math.max(0, matched - 1),
+          `State reached, then dropped by the whole-battle beam (${rejection?.cause ?? 'not retained'}, width ${beamWidth})${
+            preferred
+              ? `. Preferred instead: ${follow.describeActions(preferred.actions)}`
+              : '.'
+          }`,
+        );
+      }
+      if (nodeBudgetReached)
+        follow.note(
+          follow.only ?? follow.report().kept,
+          'The search node budget ran out before the line was finished.',
+        );
+    }
     const descriptions = new Map<
       BattleState,
       ReturnType<typeof describeState>
@@ -1790,7 +1822,7 @@ function searchFullBattleAtSafety(
       break;
     }
     states = nextStates;
-    if (nodeBudgetReached) break;
+    if (nodeBudgetReached || checkpointExamined) break;
     if (
       states.every(
         (state) =>

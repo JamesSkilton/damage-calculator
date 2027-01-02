@@ -252,6 +252,56 @@ incomplete matchup, faint risk plus any boss-reservation penalty, answer-set
 loss, consumed resources, an unused HP-ranking slot, turns and remaining opponent
 HP, in that order. The selected lead and whether it was locked are recorded.
 
+## Why was my line not found?
+
+Save a plan diagnostic that includes your hand-built line, then run:
+
+```powershell
+npm run why -- my-line.json
+npm run why -- my-line.json safety=crit-safe
+npm run why -- my-line.json follow
+npm run why -- my-line.json steps
+```
+
+Write options without leading dashes: PowerShell's `npm run` swallows `--flags`.
+`opponent=most-likely` or `opponent=<minimum percent>` overrides which opponent
+moves are considered.
+
+The report replays the line turn by turn under the planner's rules. It lists
+each opponent response with its AI chance and any response the planner would
+reject at the chosen safety tier. `any` skips the safety requirement.
+
+It does **not** run the search, so a line that passes may still never be
+generated, for example because of candidate, beam or node limits. It does not
+analyse team or item selection. It continues from the recorded history, so its
+results can differ slightly from a from-scratch search.
+
+`follow` then runs the search and reports, for each of your moves and switches,
+whether it was kept, reached but not kept, or never reached, with the reason
+where one was recorded. Opponent moves and HP are not compared. The first
+dropped decision is usually the one to fix, since later ones are often never
+reached.
+
+This is a single search pass at one safety tier with held items as saved. The
+app also tries other widths, item loadouts and the `any` fallback, so it can
+find plans this pass does not. `width=<1-10>` and `nodes=<count>` change the
+pass; run time grows quickly with the node count.
+
+`steps` restarts a bounded search from the recorded history before each decision.
+This can examine later decisions even if an earlier one was not retained.
+It reports whether a matching continuation was observed, not whether the full
+line would be found. Recorded opponent choices and HP may differ from the
+planner's branches; an unspecified move cannot be assessed. A missing decision
+can reflect a search limit, not a proven rejection. Each checkpoint has its own
+node budget, so this may take several minutes.
+
+To compare missed lines across planner changes, copy diagnostics into
+`missed-lines\` and run `npm run cases -- update` once to save a baseline.
+Run `npm run cases` after changes; it flags cases that gained or lost a complete
+plan at the saved safety tier. It also reports whether the returned plan matches
+the recorded decisions. The runner tries the planner's widths and item trials
+but skips fallback safety tiers; it can be slow. See `missed-lines\README.md`.
+
 ## Testing a new idea
 
 1. Write down the hypothesis and success criterion before changing the planner:
